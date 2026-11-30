@@ -1,0 +1,544 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using SD = System.Drawing;
+
+namespace CapturaDeL
+{
+    /// <summary>
+    /// Autoprueba: ejecuta cada función de verdad en Windows y guarda resultados y capturas de cada ventana.
+    /// Uso: CapturaDeL.exe --selftest carpeta
+    /// </summary>
+    public static class SelfTest
+    {
+        class Result { public string Name { get; set; } public bool Ok { get; set; } public string Detail { get; set; } public long Ms { get; set; } }
+
+        static string dir, shots;
+        static readonly List<Result> results = new List<Result>();
+        static BitmapSource sample;
+        static string recorded;
+
+        public static void Start(string outDir)
+        {
+            dir = outDir;
+            shots = Path.Combine(dir, "pantallas");
+            Directory.CreateDirectory(shots);
+            var watchdog = new Thread(() =>
+            {
+                Thread.Sleep(TimeSpan.FromMinutes(9));
+                results.Add(new Result { Name = "tiempo_agotado", Ok = false, Detail = "La autoprueba tardó demasiado." });
+                Write();
+                Environment.Exit(97);
+            }) { IsBackground = true };
+            watchdog.Start();
+            Application.Current.Dispatcher.BeginInvoke(new Action(Run), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+
+        static void T(string name, Func<string> body)
+        {
+            var sw = Stopwatch.StartNew();
+            var r = new Result { Name = name };
+            try { r.Detail = body(); r.Ok = true; }
+            catch (Exception ex) { r.Ok = false; r.Detail = ex.GetType().Name + ": " + ex.Message + "\n" + ex.StackTrace; }
+            r.Ms = sw.ElapsedMilliseconds;
+            results.Add(r);
+            Write();
+        }
+
+        static void Check(bool cond, string what) { if (!cond) throw new Exception("Falló: " + what); }
+
+        static void Write()
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, "resultados.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
+                var lines = results.Select(r => $"{(r.Ok ? "OK   " : "FALLA")}  {r.Name}  ({r.Ms} ms)  {r.Detail?.Split('\n')[0]}");
+                File.WriteAllLines(Path.Combine(dir, "resumen.txt"), lines);
+            }
+            catch { }
+        }
+
+        /// <summary>Imagen de una ventana WPF (también las que no salen en capturas de pantalla).</summary>
+        static string Shot(Window w, string name)
+        {
+            App.Pump(350);
+            w.UpdateLayout();
+            double s = Win.Scale(w);
+            var root = (FrameworkElement)w.Content;
+            int pw = (int)Math.Ceiling(root.ActualWidth * s), ph = (int)Math.Ceiling(root.ActualHeight * s);
+            Check(pw > 10 && ph > 10, $"{name}: la ventana tiene tamaño");
+            var rtb = new RenderTargetBitmap(pw, ph, 96 * s, 96 * s, PixelFormats.Pbgra32);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                if (!w.AllowsTransparency) dc.DrawRectangle(w.Background ?? Brushes.White, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+                dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            }
+            rtb.Render(dv);
+            string p = Path.Combine(shots, name + ".png");
+            Imaging.Save(Imaging.ToBgra(rtb), p);
+            return p;
+        }
+
+        static BitmapSource MakeSample()
+        {
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(240, 244, 255), Color.FromRgb(255, 240, 248), 45), null, new Rect(0, 0, 900, 560));
+                dc.DrawRoundedRectangle(Brushes.White, new Pen(Theme.Line, 2), new Rect(60, 60, 780, 440), 18, 18);
+                var tf = new Typeface("Segoe UI");
+                dc.DrawText(new FormattedText("Captura de L para Windows", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, 40, Brushes.Black, 1), new Point(100, 100));
+                dc.DrawText(new FormattedText("Texto de prueba 2026 · Hola mundo", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, 28, Theme.Brush(0x3A3A3C), 1), new Point(100, 170));
+                for (int i = 0; i < 6; i++) dc.DrawEllipse(new SolidColorBrush(Theme.Hex(Theme.Palette[i])), null, new Point(140 + i * 110, 380), 36, 36);
+            }
+            return Imaging.Render(dv, 900, 560);
+        }
+
+        static void AddAll(EditorModel m)
+        {
+            double s = m.Scale;
+            Annotation A(Tool t, double x0, double y0, double x1, double y1)
+            {
+                var a = m.NewAnnotation(t, new Point(x0, y0));
+                a.End = new Point(x1, y1);
+                return a;
+            }
+            m.Annotations.Add(A(Tool.Rect, 80, 80, 300, 160));
+            m.Annotations.Add(A(Tool.FilledRect, 620, 70, 760, 120));
+            m.Annotations.Add(A(Tool.Ellipse, 320, 60, 460, 140));
+            m.Annotations.Add(A(Tool.Line, 80, 520, 300, 470));
+            int i = 0;
+            foreach (ArrowStyle st in Enum.GetValues(typeof(ArrowStyle)))
+            {
+                var a = A(Tool.Arrow, 480 + i * 90, 520, 540 + i * 90, 440);
+                a.ArrowStyle = st;
+                if (st == ArrowStyle.Curved) a.Control = Annotation.DefaultControl(a.Start, a.End);
+                m.Annotations.Add(a);
+                i++;
+            }
+            i = 0;
+            foreach (TextStyle st in Enum.GetValues(typeof(TextStyle)))
+            {
+                var a = A(Tool.Text, 330 + (i % 2) * 260, 200 + (i / 2) * 50, 0, 0);
+                a.TextStyle = st; a.FontSize = 22; a.Text = ToolInfo.Title(st) + " ñáé";
+                a.Spans.Add(new TextSpan { Start = 0, Length = 3, Color = "#0A84FF", Italic = true, Underline = true });
+                m.Annotations.Add(a);
+                i++;
+            }
+            i = 0;
+            foreach (BlurMode bm in Enum.GetValues(typeof(BlurMode)))
+            {
+                var a = A(Tool.Pixelate, 90 + i * 55, 330, 135 + i * 55, 420);
+                a.BlurMode = bm;
+                m.Annotations.Add(a);
+                i++;
+            }
+            var spot = A(Tool.Spotlight, 610, 300, 840, 420);
+            m.Annotations.Add(spot);
+            foreach (CounterStyle cs in Enum.GetValues(typeof(CounterStyle)))
+            {
+                var a = m.NewAnnotation(Tool.Counter, new Point(320 + (int)cs * 60, 380));
+                a.CounterStyle = cs;
+                m.Annotations.Add(a);
+            }
+            var pen = m.NewAnnotation(Tool.Pencil, new Point(100, 200));
+            for (int k = 0; k < 30; k++) pen.Points.Add(new Point(100 + k * 6, 200 + Math.Sin(k / 3.0) * 20));
+            m.Annotations.Add(pen);
+            var hl = m.NewAnnotation(Tool.Highlighter, new Point(100, 250));
+            hl.Points.Add(new Point(300, 250));
+            m.Annotations.Add(hl);
+            var rot = A(Tool.Rect, 640, 150, 760, 230);
+            rot.Rotation = 20;
+            rot.Color = Theme.Hex(0x34C759);
+            m.Annotations.Add(rot);
+            m.Notify();
+        }
+
+        static void Run()
+        {
+            var S = Settings.Current;
+            string tempSave = Path.Combine(dir, "guardado");
+            Directory.CreateDirectory(tempSave);
+            S.SaveFolder = tempSave;
+            S.PlaySound = false;
+            sample = MakeSample();
+            Imaging.Save(sample, Path.Combine(shots, "00-muestra.png"));
+
+            T("seguridad_tecla_P", () =>
+            {
+                Check(!HotkeyInfo.IsSafe(new Shortcut('P', Native.MOD_ALT | Native.MOD_SHIFT)), "la P no se permite");
+                Check(!HotkeyInfo.IsSafe(new Shortcut('4', Native.MOD_SHIFT)), "sin Ctrl/Alt/Win no se permite");
+                foreach (HotkeyAction a in Enum.GetValues(typeof(HotkeyAction)))
+                {
+                    var d = HotkeyInfo.Default(a);
+                    if (d != null) { Check(HotkeyInfo.IsSafe(d), "atajo seguro: " + a); Check(d.Vk != 'P', "sin P: " + a); }
+                }
+                Check(EditorKeys.ActionFor(Key.P, ModifierKeys.None) == null, "la P no es tecla del editor");
+                Check(EditorKeys.ActionFor(Key.R, ModifierKeys.None) == EditorKeyAction.Rect, "R = Rectángulo");
+                Check(EditorKeys.ActionFor(Key.R, ModifierKeys.Control) == null, "Ctrl+R no es herramienta");
+                var inc = EditorKeys.Get(EditorKeyAction.IncreaseSize);
+                return $"Aumentar tamaño: {inc?.Label} (vk {inc?.Vk})";
+            });
+
+            T("ajustes_guardar_y_leer", () =>
+            {
+                string old = S.FilePrefix;
+                S.FilePrefix = "Prueba";
+                Settings.Save();
+                Settings.Load();
+                Check(Settings.Current.FilePrefix == "Prueba", "se guardó el ajuste");
+                Settings.Current.FilePrefix = old;
+                Settings.Current.SaveFolder = tempSave;
+                Settings.Current.PlaySound = false;
+                Settings.Save();
+                S = Settings.Current;
+                return Path.Combine(Settings.Folder, "ajustes.json");
+            });
+
+            T("atajos_globales", () =>
+            {
+                HotkeyManager.Shared.RegisterAll();
+                int total = Enum.GetValues(typeof(HotkeyAction)).Cast<HotkeyAction>().Count(a => HotkeyInfo.Get(a) != null);
+                int failed = HotkeyManager.Shared.Failed.Count;
+                Check(total - failed >= 5, "se registraron los atajos");
+                HotkeyManager.Shared.RegisterTemporary(0x0D, 0, () => { });
+                HotkeyManager.Shared.UnregisterTemporary();
+                return $"{total - failed} de {total} registrados" + (failed > 0 ? " · no disponibles: " + string.Join(", ", HotkeyManager.Shared.Failed) : "");
+            });
+
+            T("captura_de_pantalla", () =>
+            {
+                var w = new Window { WindowStyle = WindowStyle.None, Width = 420, Height = 300, Left = 60, Top = 60, Topmost = true, Background = new SolidColorBrush(Color.FromRgb(255, 59, 48)), ShowInTaskbar = false };
+                w.Content = new Border { Margin = new Thickness(60), Background = new SolidColorBrush(Color.FromRgb(10, 132, 255)) };
+                w.Show(); w.Activate();
+                App.Pump(600);
+                Native.GetWindowRect(Win.Handle(w), out var r);
+                var img = ScreenCapture.Capture(new SD.Rectangle(r.Left, r.Top, r.Width, r.Height));
+                var hwndImg = ScreenCapture.CaptureWindow(Win.Handle(w));
+                w.Close();
+                Check(img != null && !Imaging.IsBlank(img), "la captura no está vacía");
+                var px = Imaging.Pixels(img);
+                int cx = img.PixelWidth / 2, cy = img.PixelHeight / 2, i = (cy * img.PixelWidth + cx) * 4;
+                int b = px[i], g = px[i + 1], rr = px[i + 2];
+                Imaging.Save(img, Path.Combine(shots, "01-captura-real.png"));
+                Check(b > 200 && rr < 80, $"el centro es azul (R{rr} G{g} B{b})");
+                int edge = (5 * img.PixelWidth + 5) * 4;
+                Check(px[edge + 2] > 200, "el borde es rojo");
+                var mons = ScreenCapture.Monitors();
+                return $"{img.PixelWidth}×{img.PixelHeight} · pantallas: {mons.Count} · escala {mons[0].Scale:0.##} · ventana: {(hwndImg != null ? "ok" : "sin PrintWindow")}";
+            });
+
+            T("pantalla_completa", () =>
+            {
+                var m = ScreenCapture.Monitors().First(x => x.Primary);
+                var img = ScreenCapture.Capture(m.Bounds, true);
+                Check(img != null && img.PixelWidth == m.Bounds.Width, "captura del tamaño de la pantalla");
+                Imaging.Save(Imaging.Scale(img, 0.5, 0.5), Path.Combine(shots, "02-pantalla-completa.png"));
+                return $"{img.PixelWidth}×{img.PixelHeight}";
+            });
+
+            T("unidor_desplazamiento", () =>
+            {
+                int W = 60, PH = 3000, H = 400;
+                var rnd = new Random(1);
+                var page = new byte[W * PH];
+                for (int y = 0; y < PH; y++) for (int x = 0; x < W; x++) page[y * W + x] = (byte)(y % 7 == 0 ? 255 : rnd.Next(256));
+                byte[] Frame(int off)
+                {
+                    var f = new byte[W * 4 * H];
+                    int body = H - 70;
+                    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                        {
+                            byte v = y < 40 ? (byte)(y == 5 ? 200 : 30) : y >= 40 + body ? (byte)((y - 40 - body) == 3 ? 10 : 90) : page[(off + y - 40) * W + x];
+                            int k = (y * W + x) * 4; f[k] = v; f[k + 1] = v; f[k + 2] = v; f[k + 3] = 255;
+                        }
+                    return f;
+                }
+                var offs = new[] { 0, 0, 90, 200, 310, 430, 560, 700, 690, 820, 950, 1000, 1100, 1050, 980 };
+                var (px, w, h) = ScrollingCapture.StitchFrames(offs.Select(o => (Frame(o), W, H)));
+                Check(h == 40 + 980 + 330 + 30, $"alto final {h}");
+                for (int y = 0; y < 980 + 330; y++) for (int x = 0; x < W; x++) if (px[((40 + y) * W + x) * 4] != page[y * W + x]) throw new Exception($"fila {y} distinta");
+                return $"{w}×{h} exacto (baja, sube y retrocede al final)";
+            });
+
+            T("editor_exportar", () =>
+            {
+                var m = new EditorModel(sample, 1);
+                AddAll(m);
+                var plain = m.Export();
+                Check(plain.PixelWidth == sample.PixelWidth && plain.PixelHeight == sample.PixelHeight, "sin fondo: mismo tamaño");
+                Imaging.Save(plain, Path.Combine(shots, "03-editor-anotaciones.png"));
+                m.BgKind = BGKind.Gradient; m.BgGradient = 11; m.Padding = 48; m.Shadow = 0.5; m.Corners = 12;
+                var bg = m.Export();
+                Check(bg.PixelWidth == sample.PixelWidth + 96, "con fondo: relleno a cada lado");
+                Imaging.Save(bg, Path.Combine(shots, "04-editor-con-fondo.png"));
+                m.BgKind = BGKind.Wallpaper; m.BgWallpaper = Backgrounds.Wallpapers().FirstOrDefault(); m.BgRatio = BGRatio.R16x9; m.Inset = 10; m.AutoBalance = true;
+                var wall = m.Export();
+                Check(Math.Abs((double)wall.PixelWidth / wall.PixelHeight - 16.0 / 9) < 0.02, "proporción 16:9");
+                Imaging.Save(wall, Path.Combine(shots, "05-editor-fondo-pantalla.png"));
+                m.BgKind = BGKind.Blurred; m.BgBlur = 2; m.BgRatio = BGRatio.Auto;
+                Imaging.Save(m.Export(), Path.Combine(shots, "06-editor-desenfocado.png"));
+                m.BgKind = BGKind.None;
+                int n = m.Annotations.Count;
+                m.Orient("right");
+                Check(m.Image.PixelWidth == sample.PixelHeight, "girar a la derecha");
+                m.Orient("left"); m.Orient("flipH"); m.Orient("flipH");
+                m.EnterCrop(); m.CropDraft = new Rect(100, 50, 400, 300); m.ApplyCrop();
+                Check(m.Image.PixelWidth == 400 && m.Image.PixelHeight == 300, "recorte");
+                m.Undo();
+                Check(m.Image.PixelWidth == sample.PixelWidth, "deshacer el recorte");
+                m.Redo();
+                Check(m.Image.PixelWidth == 400, "rehacer el recorte");
+                m.ResizeImage(200, 150);
+                Check(m.Image.PixelWidth == 200, "cambiar tamaño");
+                m.Undo(); m.Undo();
+                Check(m.Annotations.Count == n, "las anotaciones siguen");
+                m.SelectedId = m.Annotations[0].Id; m.Duplicate();
+                Check(m.Annotations.Count == n + 1, "duplicar");
+                m.Delete(m.SelectedId.Value);
+                Check(m.Annotations.Count == n, "eliminar");
+                foreach (var a in m.Annotations) { var b = a.Bounds(); Check(!double.IsNaN(b.Width), "límites de " + a.Tool); }
+                Check(m.Annotations.Any(a => a.Hits(new Point(80, 120), 4, false)), "seleccionar con un clic");
+                return $"{n} anotaciones · fondo {bg.PixelWidth}×{bg.PixelHeight}";
+            });
+
+            T("ventana_editor", () =>
+            {
+                var w = EditorWindow.Open(sample, 1, true);
+                AddAll(w.M);
+                w.M.SelectedId = w.M.Annotations.First(a => a.Tool == Tool.Arrow).Id;
+                w.M.Tool = Tool.Select;
+                w.M.NotifyOptions();
+                Shot(w, "10-editor");
+                w.M.Tool = Tool.Text; w.M.SelectedId = null; w.M.NotifyOptions();
+                Shot(w, "11-editor-texto");
+                w.M.EnterCrop();
+                Shot(w, "12-editor-recorte");
+                w.M.CancelCrop();
+                w.M.BgKind = BGKind.Gradient; w.M.NotifyOptions();
+                Shot(w, "13-editor-fondo");
+                int cards = QuickAccess.Shared.Cards.Count;
+                w.Park(true);
+                App.Pump(400);
+                Check(w.IsParked, "se minimiza a tarjeta");
+                Check(QuickAccess.Shared.Cards.Count == cards + 1, "aparece la tarjeta del editor");
+                var card = QuickAccess.Shared.Cards[0];
+                Shot(card, "14-tarjeta-editor");
+                w.Reopen();
+                App.Pump(300);
+                Check(!w.IsParked && w.IsVisible, "se vuelve a abrir desde la tarjeta");
+                w.Discard();
+                App.Pump(200);
+                return "ventana, tarjeta y reapertura";
+            });
+
+            T("ventana_ajustes", () =>
+            {
+                var w = PreferencesWindow.ShowPane(PrefPane.General);
+                int k = 20;
+                foreach (PrefPane p in Enum.GetValues(typeof(PrefPane)))
+                {
+                    w.Select(p);
+                    Shot(w, $"{k++}-ajustes-{PreferencesWindow.PaneTitle(p).ToLowerInvariant().Replace(' ', '-')}");
+                }
+                w.Close();
+                return "todas las secciones";
+            });
+
+            T("selector_de_area", () =>
+            {
+                SelectionResult got = null;
+                SelectionOverlay.Present(SelectionMode.Area, r => got = r);
+                App.Pump(500);
+                var ov = Application.Current.Windows.OfType<OverlayWindow>().FirstOrDefault();
+                Check(ov != null, "se abre el selector");
+                Shot(ov, "30-selector");
+                ov.View.Key(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(ov), 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
+                App.Pump(300);
+                Check(got != null && got.Cancelled, "Esc cancela");
+                Check(!SelectionOverlay.IsOpen, "se cierra");
+                return "abre, se ve y cancela";
+            });
+
+            T("tarjeta_acceso_rapido", () =>
+            {
+                var c = QuickAccess.Shared.Add(sample, 1);
+                App.Pump(400);
+                Shot(c, "31-tarjeta");
+                c.CloseCard();
+                App.Pump(300);
+                return "ok";
+            });
+
+            T("fijar_en_pantalla", () =>
+            {
+                var p = PinWindow.Show(sample, 1, null, null);
+                App.Pump(400);
+                Check(PinWindow.All.Contains(p), "se fija");
+                Shot(p, "32-fijada");
+                p.SetLocked(true);
+                PinWindow.UnlockAll();
+                PinWindow.CloseAll();
+                App.Pump(200);
+                Check(PinWindow.All.Count == 0, "se cierra");
+                return "ok";
+            });
+
+            T("aviso", () =>
+            {
+                HUD.Toast("Copiado al portapapeles", "copy", "Prueba de aviso");
+                App.Pump(400);
+                var t = Application.Current.Windows.OfType<Window>().LastOrDefault(x => x.IsVisible && x.Content is Border && x.AllowsTransparency);
+                Check(t != null, "se muestra el aviso");
+                Shot(t, "33-aviso");
+                return "ok";
+            });
+
+            T("portapapeles", () =>
+            {
+                Check(Imaging.CopyToClipboard(sample), "copiar");
+                App.Pump(200);
+                var back = Imaging.ImageFromClipboard();
+                Check(back != null && back.PixelWidth == sample.PixelWidth, "pegar la misma imagen");
+                return $"{back.PixelWidth}×{back.PixelHeight}";
+            });
+
+            T("despues_de_capturar", () =>
+            {
+                S.AfterAnnotate = false; S.AfterShowOverlay = true; S.AfterSave = true; S.AfterCopy = true; S.AfterPin = false;
+                int cards = QuickAccess.Shared.Cards.Count;
+                int files = Directory.GetFiles(tempSave).Length;
+                int hist = History.Shared.Items.Count;
+                CaptureController.Deliver(sample, 1, false);
+                App.Pump(500);
+                Check(Directory.GetFiles(tempSave).Length == files + 1, "se guardó en la carpeta");
+                Check(QuickAccess.Shared.Cards.Count == cards + 1, "aparece la tarjeta");
+                Check(History.Shared.Items.Count == hist + 1, "se agregó al historial");
+                Check(Imaging.ImageFromClipboard() != null, "quedó en el portapapeles");
+                QuickAccess.Shared.CloseAll();
+                App.Pump(300);
+                S.AfterAnnotate = true; S.AfterSave = true; S.AfterCopy = true;
+                return "guardar + copiar + tarjeta + historial";
+            });
+
+            T("sombra_de_ventana", () =>
+            {
+                var s2 = CaptureController.WithShadow(sample, 1);
+                Check(s2.PixelWidth > sample.PixelWidth, "agrega margen para la sombra");
+                Imaging.Save(s2, Path.Combine(shots, "07-ventana-con-sombra.png"));
+                return $"{s2.PixelWidth}×{s2.PixelHeight}";
+            });
+
+            T("historial", () =>
+            {
+                History.Shared.AddImage(sample);
+                HistoryWindow.ShowWindow();
+                App.Pump(500);
+                var w = Application.Current.Windows.OfType<HistoryWindow>().First();
+                Shot(w, "34-historial");
+                w.Close();
+                return $"{History.Shared.Items.Count} elementos";
+            });
+
+            T("texto_ocr", () =>
+            {
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 900, 200));
+                    dc.DrawText(new FormattedText("Captura OCR 2026 Windows", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 56, Brushes.Black, 1), new Point(30, 60));
+                }
+                var img = Imaging.Render(dv, 900, 200);
+                var task = Ocr.Recognize(img);
+                var sw = Stopwatch.StartNew();
+                while (!task.IsCompleted && sw.ElapsedMilliseconds < 30000) App.Pump(100);
+                Check(task.IsCompleted, "el OCR responde");
+                var text = task.Result;
+                Check(text != null, "hay motor de OCR");
+                Check(text.Contains("2026") || text.IndexOf("Captura", StringComparison.OrdinalIgnoreCase) >= 0, $"lee el texto («{text}»)");
+                return text;
+            });
+
+            T("grabacion_video_y_gif", () =>
+            {
+                Check(FFmpeg.Available, "ffmpeg incluido en " + FFmpeg.Path);
+                string enc = FFmpeg.VideoEncoder;
+                var w = new Window { Width = 640, Height = 360, Left = 40, Top = 40, Topmost = true, WindowStyle = WindowStyle.None, ShowInTaskbar = false, Background = Brushes.White };
+                var label = UI.Text("Grabando 0", 40, FontWeights.Bold);
+                label.HorizontalAlignment = HorizontalAlignment.Center;
+                w.Content = label;
+                w.Show();
+                App.Pump(400);
+                Native.GetWindowRect(Win.Handle(w), out var r);
+                string mp4 = Path.Combine(dir, "prueba.mp4");
+                var task = System.Threading.Tasks.Task.Run(() => RecordingController.TestRecord(new SD.Rectangle(r.Left, r.Top, r.Width, r.Height), 3, 15, mp4));
+                int n = 0;
+                var sw = Stopwatch.StartNew();
+                while (!task.IsCompleted && sw.ElapsedMilliseconds < 60000) { label.Text = "Grabando " + (n++); App.Pump(100); }
+                w.Close();
+                Check(task.IsCompleted && task.Result != null, "se grabó el video");
+                double dur = FFmpeg.Duration(mp4);
+                Check(dur > 1.5, $"duración {dur:0.0} s");
+                string gif = FFmpeg.Gif(mp4, Path.Combine(dir, "prueba.gif"), 15, 640);
+                Check(gif != null && new FileInfo(gif).Length > 1000, "se creó el GIF");
+                var thumb = FFmpeg.Thumbnail(mp4);
+                Check(thumb != null, "miniatura del video");
+                Imaging.Save(thumb, Path.Combine(shots, "08-miniatura-video.png"));
+                recorded = mp4;
+                return $"codificador {enc} · {dur:0.0} s · GIF {new FileInfo(gif).Length / 1024} KB";
+            });
+
+            T("editor_de_video", () =>
+            {
+                Check(recorded != null, "hay un video");
+                VideoEditorWindow.Open(recorded);
+                App.Pump(1500);
+                var w = Application.Current.Windows.OfType<VideoEditorWindow>().First();
+                Shot(w, "35-editor-video");
+                w.Close();
+                return "ok";
+            });
+
+            T("bandeja", () =>
+            {
+                var t = new Tray();
+                int items = t.MenuItemCount;
+                t.Dispose();
+                Check(items >= 15, $"menú con {items} opciones");
+                return $"{items} opciones";
+            });
+
+            T("bienvenida", () =>
+            {
+                var w = OnboardingWindow.ShowWindow();
+                Shot(w, "36-bienvenida");
+                w.Close();
+                return "ok";
+            });
+
+            T("guardar_jpg_y_png", () =>
+            {
+                string p1 = Path.Combine(tempSave, "x.png"), p2 = Path.Combine(tempSave, "x.jpg");
+                Imaging.Save(sample, p1); Imaging.Save(sample, p2);
+                Check(Imaging.Load(p1)?.PixelWidth == sample.PixelWidth, "PNG");
+                Check(Imaging.Load(p2)?.PixelWidth == sample.PixelWidth, "JPG");
+                return "ok";
+            });
+
+            HotkeyManager.Shared.UnregisterAll();
+            Write();
+            int fails = results.Count(r => !r.Ok);
+            Application.Current.Shutdown(fails);
+        }
+    }
+}

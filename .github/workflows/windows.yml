@@ -1,0 +1,115 @@
+name: Compilar y probar en Windows
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Versión
+        shell: pwsh
+        run: |
+          $v = (Get-Content version.txt -Raw).Trim()
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Directory -Force ci-out | Out-Null
+          "Versión: $v" | Out-File ci-out/estado.txt -Encoding utf8
+          (Get-CimInstance Win32_OperatingSystem).Caption | Out-File ci-out/estado.txt -Append -Encoding utf8
+
+      - name: Compilar
+        shell: pwsh
+        run: |
+          dotnet publish src/CapturaDeL/CapturaDeL.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -o publish *>&1 | Tee-Object -FilePath ci-out/compilacion.log
+          if ($LASTEXITCODE -ne 0) { "COMPILACION: FALLA" | Out-File ci-out/estado.txt -Append; exit 1 }
+          "COMPILACION: OK" | Out-File ci-out/estado.txt -Append
+
+      - name: Incluir ffmpeg (LGPL)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\ffmpeg" -Force
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force publish/tools | Out-Null
+          Copy-Item $exe.FullName publish/tools/ffmpeg.exe
+          $lic = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName publish/tools/FFMPEG-LICENCIA.txt }
+          & publish/tools/ffmpeg.exe -hide_banner -version | Select-Object -First 1 | Out-File ci-out/estado.txt -Append
+
+      - name: Autoprueba de la app
+        shell: pwsh
+        run: |
+          $out = "$pwd\ci-out\autoprueba"
+          $p = Start-Process -FilePath "publish\CapturaDeL.exe" -ArgumentList "--selftest", "`"$out`"" -PassThru -Wait
+          "AUTOPRUEBA: codigo $($p.ExitCode)" | Out-File ci-out/estado.txt -Append
+          if (Test-Path "$env:APPDATA\Captura de L\errores.log") { Copy-Item "$env:APPDATA\Captura de L\errores.log" ci-out/errores.log }
+          if (Test-Path "$out\resumen.txt") { Get-Content "$out\resumen.txt" }
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Crear el instalador
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVer=$env:APP_VERSION" installer\CapturaDeL.iss *>&1 | Tee-Object -FilePath ci-out/instalador.log
+          if ($LASTEXITCODE -ne 0) { "INSTALADOR: FALLA" | Out-File ci-out/estado.txt -Append; exit 1 }
+          "INSTALADOR: OK" | Out-File ci-out/estado.txt -Append
+
+      - name: Probar el instalador (instalar, abrir, desinstalar)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem out -Filter *.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon,startup" -PassThru -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Captura de L\CapturaDeL.exe"
+          if (-not (Test-Path $app)) { "INSTALACION: FALLA (no se encontro la app)" | Out-File ci-out/estado.txt -Append; exit 1 }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Captura de L\tools\ffmpeg.exe")) { "INSTALACION: FALLA (falta ffmpeg)" | Out-File ci-out/estado.txt -Append; exit 1 }
+          $lnk = Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Captura de L.lnk"
+          $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue)."Captura de L"
+          "INSTALACION: OK (menu inicio: $lnk, inicio con Windows: $([bool]$run))" | Out-File ci-out/estado.txt -Append
+          # La app instalada abre y queda en la bandeja
+          $a = Start-Process -FilePath $app -ArgumentList "--bandeja" -PassThru
+          Start-Sleep -Seconds 8
+          if ($a.HasExited) { "APP INSTALADA: FALLA (se cerro sola, codigo $($a.ExitCode))" | Out-File ci-out/estado.txt -Append; exit 1 }
+          "APP INSTALADA: OK (sigue abierta)" | Out-File ci-out/estado.txt -Append
+          # Segunda copia: debe cerrarse sola (una sola instancia)
+          $b = Start-Process -FilePath $app -PassThru
+          Start-Sleep -Seconds 5
+          "UNA SOLA INSTANCIA: $($b.HasExited)" | Out-File ci-out/estado.txt -Append
+          Stop-Process -Id $a.Id -Force
+          $un = Start-Process -FilePath "$env:LOCALAPPDATA\Programs\Captura de L\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru -Wait
+          Start-Sleep -Seconds 3
+          "DESINSTALACION: $(-not (Test-Path $app))" | Out-File ci-out/estado.txt -Append
+
+      - name: Guardar resultados en la rama ci-resultados
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path out) { Copy-Item out\*.exe ci-out\ -ErrorAction SilentlyContinue }
+          Set-Location ci-out
+          git init -q
+          git checkout -q -b ci-resultados
+          git add -A
+          git -c user.name="ci" -c user.email="ci@capturadel.local" commit -q -m "Resultados $env:GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-resultados
+
+      - name: Publicar versión
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: Captura de L ${{ env.APP_VERSION }} para Windows
+          files: out/*.exe
+          make_latest: true

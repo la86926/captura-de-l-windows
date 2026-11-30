@@ -1,0 +1,257 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using SD = System.Drawing;
+
+namespace CapturaDeL
+{
+    /// <summary>Captura con desplazamiento: eliges un área, te desplazas (o activas Auto) y se une todo.</summary>
+    public class ScrollingCapture
+    {
+        public static readonly ScrollingCapture Shared = new ScrollingCapture();
+        public bool Active { get; private set; }
+
+        SD.Rectangle rect;
+        ScreenInfo screen;
+        Stitcher stitcher;
+        DispatcherTimer timer, autoTimer;
+        bool busy, auto;
+        DateTime startedAt;
+        Window bar, frame;
+        TextBlock pxLabel;
+        CheckBox autoSwitch;
+        readonly List<Window> hidden = new List<Window>();
+        int wheelCarry;
+
+        /// <summary>Velocidad del desplazamiento automático (unidades de rueda por segundo): lento, para poder parar cuando quieras.</summary>
+        const int AutoWheelPerSecond = 180;
+
+        public void Start()
+        {
+            if (Active) return;
+            SelectionOverlay.Present(SelectionMode.Scroll, r =>
+            {
+                if (r.Cancelled || r.Rect.Width < 40 || r.Rect.Height < 40) return;
+                Begin(r.Screen ?? ScreenCapture.MonitorAt(r.Rect.Location), r.Rect);
+            });
+        }
+
+        bool PointerInside
+        {
+            get { var p = Native.CursorPhysical(); return rect.Contains(p); }
+        }
+
+        void Begin(ScreenInfo s, SD.Rectangle r)
+        {
+            screen = s; rect = r;
+            stitcher = new Stitcher();
+            Active = true;
+            auto = false;
+            startedAt = DateTime.Now;
+            HideOurWindows();
+            ShowFrame();
+            ShowBar();
+            timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            timer.Tick += (o, e) => Tick();
+            timer.Start();
+            autoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+            autoTimer.Tick += (o, e) => AutoScroll();
+            autoTimer.Start();
+            // Enter termina, igual que «Listo».
+            HotkeyManager.Shared.RegisterTemporary(0x0D, 0, () =>
+            {
+                if (Active && (DateTime.Now - startedAt).TotalSeconds > 0.6) Finish();
+            });
+            Tick();
+        }
+
+        /// <summary>Esconde las ventanas de Captura de L (Ajustes, editor, fijadas…) que tapan el área.</summary>
+        void HideOurWindows()
+        {
+            hidden.Clear();
+            foreach (Window w in Application.Current.Windows)
+            {
+                if (!w.IsVisible || w == bar || w == frame) continue;
+                Native.GetWindowRect(Win.Handle(w), out var wr);
+                var wrect = new SD.Rectangle(wr.Left, wr.Top, wr.Width, wr.Height);
+                if (!wrect.IntersectsWith(rect)) continue;
+                if (w is QuickCard) continue;
+                hidden.Add(w);
+                w.Hide();
+            }
+        }
+
+        void RestoreOurWindows()
+        {
+            foreach (var w in hidden)
+            {
+                try
+                {
+                    if (w is EditorWindow ew && ew.IsParked) continue;
+                    w.Show();
+                }
+                catch { }
+            }
+            hidden.Clear();
+        }
+
+        void ShowFrame()
+        {
+            var f = new Window
+            {
+                WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+                Topmost = true, ShowInTaskbar = false, ShowActivated = false, ResizeMode = ResizeMode.NoResize,
+            };
+            var border = new Rectangle { Stroke = Theme.Accent, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 4, 3 }, RadiusX = 3, RadiusY = 3 };
+            f.Content = border;
+            f.SourceInitialized += (o, e) => { Win.NoActivate(f); Win.ClickThrough(f, true); Win.Exclude(f); };
+            f.Show();
+            int pad = (int)(3 * screen.Scale);
+            Win.PlaceTopmost(f, new SD.Rectangle(rect.X - pad, rect.Y - pad, rect.Width + pad * 2, rect.Height + pad * 2));
+            frame = f;
+        }
+
+        void ShowBar()
+        {
+            var w = Win.Floating();
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            var icon = Icons.Make("scroll", 18, Theme.Accent, 2);
+            icon.Margin = new Thickness(0, 0, 10, 0);
+            sp.Children.Add(icon);
+            pxLabel = UI.Text("0 px", 12.5, FontWeights.SemiBold, Theme.TextSoft);
+            pxLabel.MinWidth = 64;
+            sp.Children.Add(pxLabel);
+            var autoLabel = UI.Text("Auto", 12.5);
+            autoLabel.Margin = new Thickness(8, 0, 6, 0);
+            sp.Children.Add(autoLabel);
+            autoSwitch = UI.Switch(false, on => { auto = on; wheelCarry = 0; });
+            sp.Children.Add(autoSwitch);
+            var cancel = UI.Btn("Cancelar", Cancel);
+            cancel.Margin = new Thickness(12, 0, 0, 0);
+            sp.Children.Add(cancel);
+            var done = UI.Btn("Listo", Finish, "Primary");
+            done.Margin = new Thickness(6, 0, 0, 0);
+            UI.Tip(done, "Listo (Enter)");
+            sp.Children.Add(done);
+            w.Content = new Border
+            {
+                Background = Brushes.White, CornerRadius = new CornerRadius(22), Padding = new Thickness(14, 8, 10, 8), Margin = new Thickness(12),
+                BorderBrush = Theme.Brush(0x000000, 26), BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.22, 3), Child = sp,
+            };
+            w.SourceInitialized += (o, e) => { Win.NoActivate(w); Win.Exclude(w); };
+            w.Show();
+            var size = Win.PhysicalSize(w);
+            var wa = screen.WorkArea;
+            int gap = (int)(6 * screen.Scale);
+            int x = rect.Right + gap, y = rect.Top;
+            if (x + size.Width > wa.Right)
+            {
+                x = rect.X + (rect.Width - size.Width) / 2;
+                y = rect.Bottom + gap;
+                if (y + size.Height > wa.Bottom) y = rect.Top - size.Height - gap;
+                if (y < wa.Top) y = rect.Bottom - size.Height - gap * 3;
+            }
+            x = Math.Max(wa.X + 4, Math.Min(wa.Right - size.Width - 4, x));
+            Win.Move(w, x, y);
+            bar = w;
+        }
+
+        void Tick()
+        {
+            if (!Active || busy) return;
+            busy = true;
+            var st = stitcher;
+            var r = rect;
+            Task.Run(() =>
+            {
+                try
+                {
+                    var img = ScreenCapture.Capture(r, false);
+                    if (img == null) return (h: -1, still: 0, misses: 0);
+                    var px = Imaging.Pixels(img);
+                    int h = st.Add(px, img.PixelWidth, img.PixelHeight);
+                    return (h, still: st.Still, misses: st.Misses);
+                }
+                catch { return (h: -1, still: 0, misses: 0); }
+            }).ContinueWith(t =>
+            {
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    busy = false;
+                    if (!Active || st != stitcher) return;
+                    var (h, still, misses) = t.Result;
+                    if (h >= 0)
+                    {
+                        pxLabel.Text = $"{h} px";
+                        pxLabel.Foreground = misses >= 3 ? Theme.Brush(0xFF3B30) : Theme.TextSoft;
+                    }
+                    // Llegó al final de la página (el automático ya no mueve nada): termina sola.
+                    if (auto && PointerInside && still >= 8) Finish();
+                });
+            });
+        }
+
+        /// <summary>Desplazamiento automático suave y lento donde está el puntero (nunca lo mueve).
+        /// Si sacas el puntero del área (por ejemplo hacia «Listo»), se pausa.</summary>
+        void AutoScroll()
+        {
+            if (!Active || !auto || !PointerInside) { wheelCarry = 0; return; }
+            wheelCarry += AutoWheelPerSecond * 33 / 1000;
+            if (wheelCarry < 6) return;
+            int step = wheelCarry;
+            wheelCarry = 0;
+            Native.Wheel(-step);
+        }
+
+        public void Finish()
+        {
+            if (!Active) return;
+            var st = stitcher;
+            var scale = screen?.Scale ?? 1;
+            Teardown();
+            Task.Run(() =>
+            {
+                var px = st.Compose(out int w, out int h);
+                return (px, w, h);
+            }).ContinueWith(t =>
+            {
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    var (px, w, h) = t.Result;
+                    if (px == null || h <= 0) { HUD.Toast("No se capturó nada", "close"); return; }
+                    CaptureController.Deliver(Imaging.FromPixels(px, w, h), scale);
+                });
+            });
+        }
+
+        public void Cancel() => Teardown();
+
+        void Teardown()
+        {
+            Active = false;
+            auto = false;
+            timer?.Stop(); timer = null;
+            autoTimer?.Stop(); autoTimer = null;
+            HotkeyManager.Shared.UnregisterTemporary();
+            try { bar?.Close(); } catch { }
+            try { frame?.Close(); } catch { }
+            bar = null; frame = null;
+            RestoreOurWindows();
+        }
+
+        /// <summary>Para las pruebas: une fotogramas ya capturados.</summary>
+        public static (byte[] px, int w, int h) StitchFrames(IEnumerable<(byte[] px, int w, int h)> frames)
+        {
+            var st = new Stitcher();
+            foreach (var f in frames) st.Add(f.px, f.w, f.h);
+            var o = st.Compose(out int w, out int h);
+            return (o, w, h);
+        }
+    }
+}

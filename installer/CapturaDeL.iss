@@ -1,0 +1,52 @@
+; Instalador de Captura de L para Windows (Inno Setup 6)
+#ifndef AppVer
+  #define AppVer "1.0.0"
+#endif
+
+[Setup]
+AppId={{8C1E2A6B-4F3D-4C1B-9E7A-2D5F6A7B8C9D}
+AppName=Captura de L
+AppVersion={#AppVer}
+AppVerName=Captura de L {#AppVer}
+AppPublisher=Luis Anto
+DefaultDirName={localappdata}\Programs\Captura de L
+DefaultGroupName=Captura de L
+DisableProgramGroupPage=yes
+DisableDirPage=yes
+PrivilegesRequired=lowest
+OutputDir=..\out
+OutputBaseFilename=Captura de L {#AppVer} - Instalador
+SetupIconFile=..\src\CapturaDeL\Assets\app.ico
+UninstallDisplayIcon={app}\CapturaDeL.exe
+UninstallDisplayName=Captura de L
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+CloseApplications=force
+RestartApplications=no
+
+[Languages]
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"
+Name: "startup"; Description: "Abrir Captura de L al iniciar Windows"
+
+[Files]
+Source: "..\publish\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{userprograms}\Captura de L"; Filename: "{app}\CapturaDeL.exe"
+Name: "{userdesktop}\Captura de L"; Filename: "{app}\CapturaDeL.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Captura de L"; ValueData: """{app}\CapturaDeL.exe"" --bandeja"; Tasks: startup; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\CapturaDeL.exe"; Description: "Abrir Captura de L"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM CapturaDeL.exe /F"; Flags: runhidden; RunOnceId: "CerrarCapturaDeL"
