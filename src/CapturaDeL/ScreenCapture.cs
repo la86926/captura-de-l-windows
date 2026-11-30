@@ -32,6 +32,10 @@ namespace CapturaDeL
         [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
         [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon, int cx, int cy, int step, IntPtr brush, int flags);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, uint rop);
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+        const uint SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000;
 
         public static List<ScreenInfo> Monitors()
         {
@@ -74,7 +78,11 @@ namespace CapturaDeL
             using var bmp = new SD.Bitmap(r.Width, r.Height, SD.Imaging.PixelFormat.Format32bppArgb);
             using (var g = SD.Graphics.FromImage(bmp))
             {
-                g.CopyFromScreen(r.X, r.Y, 0, 0, r.Size, SD.CopyPixelOperation.SourceCopy | SD.CopyPixelOperation.CaptureBlt);
+                // BitBlt con CAPTUREBLT (incluye ventanas con transparencia).
+                IntPtr dst = g.GetHdc();
+                IntPtr src = GetDC(IntPtr.Zero);
+                try { BitBlt(dst, 0, 0, r.Width, r.Height, src, r.X, r.Y, SRCCOPY | CAPTUREBLT); }
+                finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
                 if (cursor) DrawCursor(g, r.Location);
             }
             // CopyFromScreen deja el canal alfa en 0 en algunas tarjetas: se fuerza opaco.
