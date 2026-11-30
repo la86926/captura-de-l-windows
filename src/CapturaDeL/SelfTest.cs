@@ -218,7 +218,7 @@ namespace CapturaDeL
 
             T("captura_de_pantalla", () =>
             {
-                var w = new Window { WindowStyle = WindowStyle.None, Width = 420, Height = 300, Left = 60, Top = 60, Topmost = true, Background = new SolidColorBrush(Color.FromRgb(255, 59, 48)), ShowInTaskbar = false };
+                var w = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Width = 420, Height = 300, Left = 60, Top = 60, Topmost = true, Background = new SolidColorBrush(Color.FromRgb(255, 59, 48)), ShowInTaskbar = false };
                 w.Content = new Border { Margin = new Thickness(60), Background = new SolidColorBrush(Color.FromRgb(10, 132, 255)) };
                 w.Show(); w.Activate();
                 App.Pump(600);
@@ -232,7 +232,7 @@ namespace CapturaDeL
                 int b = px[i], g = px[i + 1], rr = px[i + 2];
                 Imaging.Save(img, Path.Combine(shots, "01-captura-real.png"));
                 Check(b > 200 && rr < 80, $"el centro es azul (R{rr} G{g} B{b})");
-                int edge = (5 * img.PixelWidth + 5) * 4;
+                int edge = (30 * img.PixelWidth + 30) * 4;
                 Check(px[edge + 2] > 200, "el borde es rojo");
                 var mons = ScreenCapture.Monitors();
                 return $"{img.PixelWidth}×{img.PixelHeight} · pantallas: {mons.Count} · escala {mons[0].Scale:0.##} · ventana: {(hwndImg != null ? "ok" : "sin PrintWindow")}";
