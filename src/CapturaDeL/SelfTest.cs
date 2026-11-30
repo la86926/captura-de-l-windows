@@ -379,6 +379,21 @@ namespace CapturaDeL
                 return $"{w.M.Annotations.Count} capas · texto a {t.Rotation}°";
             });
 
+            T("ctrl_s_guarda_y_cierra", () =>
+            {
+                var w = EditorWindow.Open(sample, 1, true);
+                App.Pump(200);
+                int cards = QuickAccess.Shared.Cards.Count;
+                int files = Directory.GetFiles(Settings.Current.SaveFolder).Length;
+                typeof(EditorWindow).GetMethod("SaveAndClose", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, null);
+                App.Pump(400);
+                Check(!w.IsVisible, "el editor se cierra");
+                Check(QuickAccess.Shared.Cards.Count == cards, "no aparece tarjeta de acceso rápido");
+                Check(!QuickAccess.Shared.Cards.Any(c => c.Editor == w), "sin tarjeta del editor");
+                Check(Directory.GetFiles(Settings.Current.SaveFolder).Length == files + 1, "se guardó el archivo");
+                return "guardado y cerrado sin tarjeta";
+            });
+
             T("ventana_ajustes", () =>
             {
                 var w = PreferencesWindow.ShowPane(PrefPane.General);

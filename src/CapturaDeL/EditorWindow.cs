@@ -731,7 +731,7 @@ namespace CapturaDeL
                     case Key.Z: if (shift) M.Redo(); else M.Undo(); e.Handled = true; return;
                     case Key.Y: M.Redo(); e.Handled = true; return;
                     case Key.C: CopyAndPark(); e.Handled = true; return;
-                    case Key.S: Save(shift); e.Handled = true; return;
+                    case Key.S: if (shift) Save(true); else SaveAndClose(); e.Handled = true; return;
                     case Key.D: M.Duplicate(); e.Handled = true; return;
                     case Key.V: var img = Imaging.ImageFromClipboard(); if (img != null) M.InsertImage(img); e.Handled = true; return;
                     case Key.D0: case Key.NumPad0: canvas.FitToWindow(); e.Handled = true; return;
@@ -803,7 +803,16 @@ namespace CapturaDeL
             Park(true);
         }
 
-        void Save(bool ask)
+        /// <summary>Ctrl+S: guarda y cierra el editor por completo, sin tarjeta de acceso rápido.</summary>
+        void SaveAndClose()
+        {
+            if (!Save(false)) return;
+            var c = QuickAccess.Shared.Cards.FirstOrDefault(x => x.Editor == this);
+            if (c != null) { c.Editor = null; c.CloseCard(); }
+            Discard();
+        }
+
+        bool Save(bool ask)
         {
             var img = ExportImage();
             try
@@ -812,12 +821,13 @@ namespace CapturaDeL
                 if (ask) p = CaptureController.SaveAs(img, this);
                 else if (saveTarget != null && Directory.Exists(System.IO.Path.GetDirectoryName(saveTarget))) { Imaging.Save(img, saveTarget); p = saveTarget; }
                 else p = CaptureController.SaveToFolder(img);
-                if (p == null) return;
+                if (p == null) return false;
                 saveTarget = p;
                 History.Shared.AddImage(img);
                 HUD.Toast("Guardado", "save", System.IO.Path.GetFileName(p));
+                return true;
             }
-            catch (Exception ex) { HUD.Toast("No se pudo guardar", "close", ex.Message); }
+            catch (Exception ex) { HUD.Toast("No se pudo guardar", "close", ex.Message); return false; }
         }
 
         void Pin()
