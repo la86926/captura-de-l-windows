@@ -122,6 +122,15 @@ namespace CapturaDeL
             else offset.Y = Math.Max(ActualHeight - h - 24, Math.Min(24, offset.Y));
         }
 
+        /// <summary>¿El puntero está sobre la imagen (con su fondo)? Fuera de ella va el cursor normal.</summary>
+        bool InEditArea(Point p)
+        {
+            var L = m.Layout();
+            var r = new Rect(offset.X, offset.Y, L.Size.Width * Zoom, L.Size.Height * Zoom);
+            r.Inflate(4, 4);
+            return r.Contains(p);
+        }
+
         Point ToScene(Point screen) => new Point((screen.X - offset.X) / Zoom, (screen.Y - offset.Y) / Zoom);
         Point ToImage(Point screen) { var L = m.Layout(); var s = ToScene(screen); return new Point(s.X - L.Origin.X, s.Y - L.Origin.Y); }
         Point ToScreen(Point img) { var L = m.Layout(); return new Point((img.X + L.Origin.X) * Zoom + offset.X, (img.Y + L.Origin.Y) * Zoom + offset.Y); }
@@ -415,7 +424,7 @@ namespace CapturaDeL
                     "resize:lt" or "resize:rb" or "crop:lt" or "crop:rb" => Cursors.SizeNWSE,
                     "resize:rt" or "resize:lb" or "crop:rt" or "crop:lb" => Cursors.SizeNESW,
                     "crop:move" => Cursors.SizeAll,
-                    _ => m.Tool == Tool.Select ? (HitTest(ToImage(p), true) != null ? Cursors.SizeAll : Cursors.Arrow) : (m.Tool == Tool.Text ? Cursors.IBeam : Cursors.Cross),
+                    _ => !InEditArea(p) ? Cursors.Arrow : m.Tool == Tool.Select ? (HitTest(ToImage(p), true) != null ? Cursors.SizeAll : Cursors.Arrow) : (m.Tool == Tool.Text ? Cursors.IBeam : Cursors.Cross),
                 };
                 return;
             }
