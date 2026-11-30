@@ -497,6 +497,7 @@ namespace CapturaDeL
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var handle = new Border { Background = Brushes.Transparent, Cursor = Cursors.SizeNS, Child = Icons.Make("drag", 14, Theme.TextSoft) };
                 handle.MouseLeftButtonDown += (s, e) =>
                 {
@@ -514,10 +515,25 @@ namespace CapturaDeL
                 name.Margin = new Thickness(4, 0, 4, 0);
                 Grid.SetColumn(name, 2);
                 row.Children.Add(name);
-                var eye = UI.IconBtn(a.Hidden ? "eyeSlash" : "eye", a.Hidden ? "Mostrar" : "Ocultar", () => { M.PushUndo(); a.Hidden = !a.Hidden; M.Notify(); RebuildLayers(); }, 15);
+                var eye = UI.IconBtn(a.Hidden ? "eyeSlash" : "eye", a.Hidden ? "Mostrar" : "Ocultar", () => { M.ToggleHidden(a.Id); RebuildOptions(); RebuildLayers(); }, 15);
                 eye.Width = 28; eye.Height = 28;
                 Grid.SetColumn(eye, 3);
                 row.Children.Add(eye);
+                var trash = UI.IconBtn("trash", "Eliminar", () => { canvas.CommitText(); M.Delete(a.Id); RebuildOptions(); RebuildLayers(); }, 14);
+                trash.Width = 28; trash.Height = 28;
+                Grid.SetColumn(trash, 4);
+                row.Children.Add(trash);
+                // Clic derecho: Traer al frente, Enviar al fondo, Mostrar/Ocultar y Eliminar.
+                row.MouseRightButtonUp += (s, e) =>
+                {
+                    canvas.CommitText();
+                    var menu = canvas.LayerMenu(a, false);
+                    menu.Closed += (_, __) => { RebuildOptions(); RebuildLayers(); };
+                    menu.PlacementTarget = row;
+                    menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+                    menu.IsOpen = true;
+                    e.Handled = true;
+                };
                 row.MouseLeftButtonDown += (s, e) =>
                 {
                     if (e.ClickCount == 2) { Rename(row, name, a); e.Handled = true; return; }

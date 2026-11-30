@@ -525,6 +525,41 @@ namespace CapturaDeL
             Changed?.Invoke();
         }
 
+        /// <summary>Lleva la capa delante de todas (último lugar de la lista).</summary>
+        public void BringToFront(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null || Annotations.IndexOf(a) == Annotations.Count - 1) return;
+            PushUndo();
+            Annotations.Remove(a);
+            Annotations.Add(a);
+            if (a.Tool == Tool.Counter) RenumberCounters();
+            Changed?.Invoke();
+        }
+
+        /// <summary>Lleva la capa detrás de todas (primer lugar de la lista).</summary>
+        public void SendToBack(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null || Annotations.IndexOf(a) == 0) return;
+            PushUndo();
+            Annotations.Remove(a);
+            Annotations.Insert(0, a);
+            if (a.Tool == Tool.Counter) RenumberCounters();
+            Changed?.Invoke();
+        }
+
+        public void ToggleHidden(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null) return;
+            PushUndo();
+            a.Hidden = !a.Hidden;
+            if (a.Hidden && SelectedId == id) SelectedId = null;
+            Changed?.Invoke();
+            OptionsChanged?.Invoke();
+        }
+
         public void Rename(Guid id, string name)
         {
             var a = Annotations.FirstOrDefault(x => x.Id == id);

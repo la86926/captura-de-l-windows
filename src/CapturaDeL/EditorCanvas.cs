@@ -72,6 +72,65 @@ namespace CapturaDeL
             m.Changed += Redraw;
             SizeChanged += (s, e) => { if (Fit) FitToWindow(); else Redraw(); };
             Loaded += (s, e) => { FitToWindow(); Redraw(); };
+            // Arrastrar una imagen (archivo o desde otra app) al lienzo la añade como capa.
+            AllowDrop = true;
+            DragOver += (s, e) => { e.Effects = DroppedImage(e.Data, false) != null ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+            Drop += (s, e) =>
+            {
+                var img = DroppedImage(e.Data, true);
+                if (img == null || m.CropMode) return;
+                CommitText();
+                m.InsertImage(img);
+                SelectionChanged?.Invoke();
+                Redraw();
+                e.Handled = true;
+            };
+        }
+
+        static readonly string[] ImageExts = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic" };
+
+        /// <summary>Imagen que trae un arrastre; con load=false solo comprueba que haya una.</summary>
+        static BitmapSource DroppedImage(IDataObject d, bool load)
+        {
+            try
+            {
+                if (d.GetDataPresent(DataFormats.FileDrop) && d.GetData(DataFormats.FileDrop) is string[] files)
+                {
+                    foreach (var f in files)
+                    {
+                        if (!ImageExts.Contains(System.IO.Path.GetExtension(f).ToLowerInvariant())) continue;
+                        if (!load) return BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+                        var img = Imaging.Load(f);
+                        if (img != null) return img;
+                    }
+                }
+                if (d.GetDataPresent(DataFormats.Bitmap))
+                {
+                    if (!load) return BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+                    if (d.GetData(DataFormats.Bitmap) is BitmapSource b) return b;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Menú de una capa: el mismo en el lienzo (clic derecho) y en el panel de Capas.</summary>
+        public ContextMenu LayerMenu(Annotation a, bool fromCanvas)
+        {
+            var menu = new ContextMenu();
+            void Item(string title, Action act)
+            {
+                var it = new MenuItem { Header = title };
+                it.Click += (s, e) => { act(); SelectionChanged?.Invoke(); Redraw(); };
+                menu.Items.Add(it);
+            }
+            if (fromCanvas) Item("Duplicar", () => { m.SelectedId = a.Id; m.Duplicate(); });
+            Item("Traer al frente", () => { m.SelectedId = a.Id; m.BringToFront(a.Id); });
+            Item("Enviar al fondo", () => { m.SelectedId = a.Id; m.SendToBack(a.Id); });
+            menu.Items.Add(new Separator());
+            if (!fromCanvas) Item(a.Hidden ? "Mostrar" : "Ocultar", () => m.ToggleHidden(a.Id));
+            Item("Eliminar", () => m.Delete(a.Id));
+            return menu;
         }
 
         // ---------- Vista ----------
@@ -327,6 +386,23 @@ namespace CapturaDeL
             if (e.ChangedButton == MouseButton.Middle || (e.ChangedButton == MouseButton.Left && Keyboard.IsKeyDown(Key.Space)))
             {
                 drag = "pan"; origOffset = offset; CaptureMouse(); return;
+            }
+            if (e.ChangedButton == MouseButton.Right)
+            {
+                // Clic derecho sobre un objeto: menú con Duplicar, Traer al frente, Enviar al fondo y Eliminar.
+                if (m.CropMode || editing != null) return;
+                var hitR = HitTest(downImg, true);
+                if (hitR == null) return;
+                m.SelectedId = hitR.Id;
+                SyncOptionsFrom(hitR);
+                SelectionChanged?.Invoke();
+                Redraw();
+                var menu = LayerMenu(hitR, true);
+                menu.PlacementTarget = this;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+                menu.IsOpen = true;
+                e.Handled = true;
+                return;
             }
             if (e.ChangedButton != MouseButton.Left) return;
             if (editing != null) { CommitText(); return; }

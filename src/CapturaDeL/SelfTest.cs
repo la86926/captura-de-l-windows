@@ -307,6 +307,15 @@ namespace CapturaDeL
                 Check(m.Annotations.Count == n + 1, "duplicar");
                 m.Delete(m.SelectedId.Value);
                 Check(m.Annotations.Count == n, "eliminar");
+                var firstId = m.Annotations[0].Id;
+                m.BringToFront(firstId);
+                Check(m.Annotations[m.Annotations.Count - 1].Id == firstId, "traer al frente");
+                m.SendToBack(firstId);
+                Check(m.Annotations[0].Id == firstId, "enviar al fondo");
+                m.ToggleHidden(firstId);
+                Check(m.Annotations[0].Hidden, "ocultar capa");
+                m.ToggleHidden(firstId);
+                Check(!m.Annotations[0].Hidden, "mostrar capa");
                 foreach (var a in m.Annotations) { var b = a.Bounds(); Check(!double.IsNaN(b.Width), "límites de " + a.Tool); }
                 Check(m.Annotations.Any(a => a.Hits(new Point(80, 120), 4, false)), "seleccionar con un clic");
                 return $"{n} anotaciones · fondo {bg.PixelWidth}×{bg.PixelHeight}";
@@ -327,6 +336,7 @@ namespace CapturaDeL
                 w.M.CancelCrop();
                 w.M.BgKind = BGKind.Gradient; w.M.NotifyOptions();
                 Shot(w, "13-editor-fondo");
+                w.M.BgKind = BGKind.None; w.M.NotifyOptions();
                 int cards = QuickAccess.Shared.Cards.Count;
                 w.Park(true);
                 App.Pump(400);
@@ -340,6 +350,33 @@ namespace CapturaDeL
                 w.Discard();
                 App.Pump(200);
                 return "ventana, tarjeta y reapertura";
+            });
+
+            T("capas_y_texto_girado", () =>
+            {
+                bool oldLayers = Settings.Current.EditorLayers;
+                Settings.Current.EditorLayers = true;
+                var w = EditorWindow.Open(sample, 1, true);
+                AddAll(w.M);
+                var t = w.M.NewAnnotation(Tool.Text, new Point(560, 470));
+                t.Text = "Texto girado"; t.FontSize = 30; t.Rotation = -12;
+                w.M.Add(t);
+                var p0 = t.Pivot;
+                Check(t.Hits(p0, 4, true), "el texto girado se puede seleccionar");
+                w.M.SelectedId = t.Id;
+                t.Move(-40, -20);
+                Check(t.Pivot != p0, "el texto se mueve");
+                w.M.Tool = Tool.Select;
+                w.M.NotifyOptions();
+                Shot(w, "15-editor-capas");
+                w.M.SendToBack(t.Id);
+                Check(w.M.Annotations[0].Id == t.Id, "capa al fondo");
+                w.M.BringToFront(t.Id);
+                Check(w.M.Annotations[w.M.Annotations.Count - 1].Id == t.Id, "capa al frente");
+                w.Discard();
+                App.Pump(200);
+                Settings.Current.EditorLayers = oldLayers;
+                return $"{w.M.Annotations.Count} capas · texto a {t.Rotation}°";
             });
 
             T("ventana_ajustes", () =>
