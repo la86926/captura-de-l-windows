@@ -80,9 +80,9 @@ namespace CapturaDeL
             {
                 // BitBlt con CAPTUREBLT (incluye ventanas con transparencia).
                 IntPtr dst = g.GetHdc();
-                IntPtr src = GetDC(IntPtr.Zero);
-                try { BitBlt(dst, 0, 0, r.Width, r.Height, src, r.X, r.Y, SRCCOPY | CAPTUREBLT); }
-                finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
+                IntPtr screenDc = GetDC(IntPtr.Zero);
+                try { BitBlt(dst, 0, 0, r.Width, r.Height, screenDc, r.X, r.Y, SRCCOPY | CAPTUREBLT); }
+                finally { ReleaseDC(IntPtr.Zero, screenDc); g.ReleaseHdc(dst); }
                 if (cursor) DrawCursor(g, r.Location);
             }
             // CopyFromScreen deja el canal alfa en 0 en algunas tarjetas: se fuerza opaco.
