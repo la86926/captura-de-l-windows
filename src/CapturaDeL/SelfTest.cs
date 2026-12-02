@@ -423,7 +423,8 @@ namespace CapturaDeL
                 {
                     var c0 = lupa2.Control.Value; var lc = lupa2.Clone();
                     lc.ScaleBy(1.5, lc.Pivot);
-                    Check(lc.Control.Value == c0, "Tamaño de la lupa sin mover su punto");
+                    double sw0 = lupa2.Rect.Width / lupa2.Zoom;
+                    Check(lc.Control.Value == c0 && Math.Abs(lc.Rect.Width / lc.Zoom - sw0) < 0.01, "Tamaño de la lupa: el lugar ampliado no se mueve ni cambia");
                 }
                 // Lupa y estrella dibujadas.
                 Imaging.Save(m.Export(), Path.Combine(shots, "07-editor-lupa-poligonos.png"));

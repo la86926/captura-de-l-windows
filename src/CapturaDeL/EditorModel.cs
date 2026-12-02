@@ -461,12 +461,17 @@ namespace CapturaDeL
         }
 
         /// <summary>Agranda o achica la figura desde un punto (el centro), sin cambiar su forma.</summary>
-        /// <summary>La lupa crece o se achica sin mover el punto que amplía (ese solo se mueve con el mouse).</summary>
+        /// <summary>La lupa crece o se achica sin tocar el lugar que amplía: ni se mueve ni cambia de tamaño
+        /// (el aumento sube o baja para que ese lugar quede igual). Solo se mueve con el mouse.</summary>
         public void ScaleBy(double f, Point c)
         {
             var keep = Tool == Tool.Magnifier ? Control : null;
             TransformPoints(q => new Point(c.X + (q.X - c.X) * f, c.Y + (q.Y - c.Y) * f));
-            if (keep.HasValue) Control = keep;
+            if (keep.HasValue)
+            {
+                Control = keep;
+                Zoom = Math.Min(30, Math.Max(1.05, Zoom * f));
+            }
         }
 
         public void TransformPoints(Func<Point, Point> f)
@@ -1087,6 +1092,7 @@ namespace CapturaDeL
                 var b = a.FrameBox;
                 a.ScaleBy(f, new Point(b.X + b.Width / 2, b.Y + b.Height / 2));
             }
+            if (p.Tool == Tool.Magnifier) MagnifierZoom = p.Zoom;     // el «Aumento» muestra el nuevo valor
             Changed?.Invoke();
         }
 
