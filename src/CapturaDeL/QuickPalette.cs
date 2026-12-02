@@ -215,7 +215,7 @@ namespace CapturaDeL
                 body.Children.Add(AddColorButton());
             }
             Sliders(a);
-            if (a.CanScale)
+            if (a.CanScale && a.Tool != Tool.Magnifier)
             {
                 var r = m.ShapeSizeRange;
                 body.Children.Add(PaletteSlider("size", "Tamaño", r.min, r.max, m.ShapeSize, v => { EnsureSelected(); m.SetShapeSize(v); }));
@@ -295,6 +295,9 @@ namespace CapturaDeL
                         }
                         body.Children.Add(row);
                         body.Children.Add(PaletteSlider("magnifier", "Aumento", 1.25, 8, m.MagnifierZoom, v => { EnsureSelected(); m.SetMagnifierZoom(v); }));
+                        // Justo debajo del Aumento: el Tamaño de la lupa.
+                        var sr = m.ShapeSizeRange;
+                        body.Children.Add(PaletteSlider("size", "Tamaño", sr.min, sr.max, m.ShapeSize, v => { EnsureSelected(); m.SetShapeSize(v); }));
                         body.Children.Add(PaletteSlider("fillOff", "Borde", 0, 16, m.WidthPt, v => { EnsureSelected(); m.SetWidth(v); }));
                         body.Children.Add(Space(10));
                         body.Children.Add(ToggleRow(a.Control != null, "detach", "Mostrar otro lugar", () => { EnsureSelected(); m.SetMagnifierDetached(a.Control == null); }));

@@ -1032,7 +1032,8 @@ namespace CapturaDeL
                 double f = Math.Max(0.02, (local - c).Length / Math.Max(1, (k - c).Length));
                 var n = orig.Clone();
                 n.ScaleBy(f, c);
-                s.Start = n.Start; s.End = n.End; s.Points = n.Points; s.Control = n.Control;
+                s.Start = n.Start; s.End = n.End; s.Points = n.Points; s.Control = n.Control; s.Zoom = n.Zoom;
+                if (s.Tool == Tool.Magnifier) m.MagnifierZoom = s.Zoom;
                 return;
             }
             double l = r.Left, t = r.Top, rr = r.Right, b = r.Bottom;
@@ -1061,6 +1062,12 @@ namespace CapturaDeL
             {
                 s.Start = new Point(l, t);
                 s.End = new Point(rr, b);
+                if (orig.Tool == Tool.Magnifier && orig.Control.HasValue)
+                {
+                    // La lupa crece por su esquina; el lugar que amplía se queda del mismo tamaño (el aumento se ajusta solo).
+                    double before = Math.Max(r.Width, r.Height), after = Math.Max(Math.Abs(rr - l), Math.Abs(b - t));
+                    if (before > 0.5) { s.Zoom = Math.Min(30, Math.Max(1.05, orig.Zoom * after / before)); m.MagnifierZoom = s.Zoom; }
+                }
             }
             if (orig.IsRotated)
             {
