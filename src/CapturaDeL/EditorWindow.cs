@@ -234,6 +234,20 @@ namespace CapturaDeL
             };
         }
 
+        /// <summary>«Agregar imagen»: un clic abre sus opciones; arrastrándolo se mueve como las herramientas.</summary>
+        Button AddImageButton()
+        {
+            var b = Flat(Icons.Make("image", 17, Theme.Brush(0x1C1C1E, 217)), 32, 28, null, 8);
+            b.Margin = new Thickness(1, 0, 1, 0);
+            UI.Tip(b, "Agregar imagen", true);
+            b.Click += (s, e) => ShowList(b, new List<PickItem>
+            {
+                new PickItem("Desde un archivo…", "folder", false, InsertImageFromFile) { Check = false },
+                new PickItem("Pegar del portapapeles", "clipboard", false, () => { var img = Imaging.ImageFromClipboard(); if (img != null) M.InsertImage(img); }) { Check = false },
+            }, 220);
+            return b;
+        }
+
         void SelectTool(Tool t)
         {
             canvas.CommitText();          // el texto que se estaba escribiendo queda aceptado
@@ -359,21 +373,13 @@ namespace CapturaDeL
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
             var order = M.ToolOrder;
             var toolButtons = new List<Button>();
-            foreach (var t in order) { var tb = ToolButton(t); toolButtons.Add(tb); tools.Children.Add(tb); }
+            foreach (var t in order) { var tb = t == Tool.Image ? AddImageButton() : ToolButton(t); toolButtons.Add(tb); tools.Children.Add(tb); }
             for (int k = 0; k < toolButtons.Count; k++) MakeReorderable(toolButtons[k], k, toolButtons);
             var resetMenu = new ContextMenu();
             var resetItem = new MenuItem { Header = "Restablecer el orden de las herramientas" };
             resetItem.Click += (s, e) => M.ResetToolOrder();
             resetMenu.Items.Add(resetItem);
             tools.ContextMenu = resetMenu;
-            // Al final, después del Resaltador: Agregar imagen.
-            var addImg = Picker(Icons.Make("image", 17), new List<PickItem>
-            {
-                new PickItem("Desde un archivo…", "folder", false, InsertImageFromFile) { Check = false },
-                new PickItem("Pegar del portapapeles", "clipboard", false, () => { var img = Imaging.ImageFromClipboard(); if (img != null) M.InsertImage(img); }) { Check = false },
-            }, 220, Brushes.Transparent);
-            UI.Tip(addImg, "Agregar imagen", true);
-            tools.Children.Add(addImg);
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
             row.Children.Add(PillGroup(tools));
             options.Margin = new Thickness(8, 0, 0, 0);
@@ -1489,6 +1495,8 @@ namespace CapturaDeL
                 if (alt && key == Key.V) { M.PasteStyle(); e.Handled = true; return; }
                 switch (key)
                 {
+                    // Ctrl+W: cierra la ventana de anotaciones sin preguntar y la deja en la tarjeta (lo que antes hacía Esc).
+                    case Key.W: QuickPalette.CloseCurrent(); if (M.CropMode) M.CancelCrop(); Park(true); e.Handled = true; return;
                     case Key.Z: if (shift) M.Redo(); else M.Undo(); e.Handled = true; return;
                     case Key.Y: M.Redo(); e.Handled = true; return;
                     case Key.C: CopyAndPark(); e.Handled = true; return;
@@ -1508,10 +1516,12 @@ namespace CapturaDeL
             switch (key)
             {
                 case Key.Escape:
+                    // Esc nunca cierra la ventana: primero cierra la paleta (la herramienta sigue activa);
+                    // luego deja la herramienta y pasa a Seleccionar (V).
                     if (QuickPalette.Current != null) { QuickPalette.CloseCurrent(); }
                     else if (M.CropMode) { M.CancelCrop(); canvas.FitToWindow(); }
-                    else if (M.SelectedId != null) { M.SelectedId = null; M.Notify(); RebuildTop(); RebuildLayers(); }
-                    else Park(true);
+                    else if (M.Tool != Tool.Select) { SelectTool(Tool.Select); }
+                    else if (M.SelectedId != null) { M.SetSelection(null, new HashSet<Guid>()); M.Notify(); RebuildTop(); RebuildLayers(); }
                     e.Handled = true; return;
                 case Key.Enter:
                     if (M.CropMode) { M.ApplyCrop(); canvas.FitToWindow(); e.Handled = true; }

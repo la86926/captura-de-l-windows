@@ -319,7 +319,9 @@ namespace CapturaDeL
                         break;
                     }
                 case Tool.Line:
-                    dc.DrawLine(pen, a.Start, a.End); break;
+                    if (a.Points.Count > 0) dc.DrawGeometry(null, pen, LineCurve.Path(a));     // curva suave por sus puntos verdes
+                    else dc.DrawLine(pen, a.Start, a.End);
+                    break;
                 case Tool.Arrow:
                     DrawArrow(dc, a); break;
                 case Tool.Text:

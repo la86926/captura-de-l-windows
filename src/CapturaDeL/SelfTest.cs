@@ -396,6 +396,35 @@ namespace CapturaDeL
                 Check(m.ToolOrder[4] == Tool.Ellipse, "mover una herramienta en la barra");
                 m.ResetToolOrder();
                 Check(m.ToolOrder[1] == Tool.Ellipse, "restablecer el orden");
+                Check(m.ToolOrder.Last() == Tool.Image, "«Agregar imagen» también está en el orden");
+                // Línea con puntos verdes.
+                var ln = m.NewAnnotation(Tool.Line, new Point(0, 0)); ln.End = new Point(100, 0);
+                ln.Points = new List<Point> { new Point(50, 40) };
+                var sg = LineCurve.Segments(ln);
+                Check(sg.Count == 2 && (sg[0][3] - new Point(50, 40)).Length < 0.01, "la parábola pasa por el punto verde");
+                Check(LineCurve.Ghosts(ln).Count == 2, "puntitos «+» entre los puntos");
+                Check(ln.Hits(new Point(50, 40), 2, false) && !ln.Hits(new Point(50, 0), 2, false), "se toca la curva, no la recta");
+                var rm = LineCurve.Remap(ln, new Point(0, 0), new Point(200, 0));
+                Check((rm[0] - new Point(100, 80)).Length < 0.01, "al mover un extremo la curva conserva su forma");
+                Check((LineCurve.StraightSpot(ln, ln.Points[0]) - new Point(50, 0)).Length < 0.01, "doble clic: el punto vuelve a la recta");
+                ln.Points.Add(new Point(80, -30));
+                Check(LineCurve.Segments(ln).Count == 3, "curva suave por varios puntos");
+                // Favoritos: activar y desactivar, sin repetir.
+                m.Annotations.Add(ln); m.SelectOnly(ln.Id);
+                int favBefore = Settings.Current.Favorites.Count;
+                m.ToggleFavorite(ln.Id);
+                Check(m.IsFavorite(ln.Id) && Settings.Current.Favorites.Count == favBefore + 1, "agregar a favoritos");
+                m.ToggleFavorite(ln.Id);
+                Check(!m.IsFavorite(ln.Id) && Settings.Current.Favorites.Count == favBefore, "quitar de favoritos (no se repite)");
+                m.Annotations.Remove(ln);
+                // La lupa crece sin mover su punto.
+                var lupa2 = m.Annotations.FirstOrDefault(x => x.Tool == Tool.Magnifier && x.Control != null);
+                if (lupa2 != null)
+                {
+                    var c0 = lupa2.Control.Value; var lc = lupa2.Clone();
+                    lc.ScaleBy(1.5, lc.Pivot);
+                    Check(lc.Control.Value == c0, "Tamaño de la lupa sin mover su punto");
+                }
                 // Lupa y estrella dibujadas.
                 Imaging.Save(m.Export(), Path.Combine(shots, "07-editor-lupa-poligonos.png"));
                 // Recortar con espacio extra.

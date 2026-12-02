@@ -91,7 +91,16 @@ namespace CapturaDeL
             owner.PreviewMouseDown += OnOwnerClick;
             owner.Deactivated += OnOwnerDeactivated;
             owner.LocationChanged += (s, e) => { };
-            PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { ClosePalette(); e.Handled = true; } };
+            PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape) { ClosePalette(); e.Handled = true; }
+                else if (e.Key == Key.W && Keyboard.Modifiers == ModifierKeys.Control && owner is EditorWindow ew)
+                {
+                    ClosePalette(); e.Handled = true;
+                    if (m.CropMode) m.CancelCrop();
+                    ew.Park(true);
+                }
+            };
             Closed += (s, e) => Detach();
             Loaded += (s, e) =>
             {
@@ -211,11 +220,17 @@ namespace CapturaDeL
                 var r = m.ShapeSizeRange;
                 body.Children.Add(PaletteSlider("size", "Tamaño", r.min, r.max, m.ShapeSize, v => { EnsureSelected(); m.SetShapeSize(v); }));
             }
+            if (a.Tool == Tool.Line && a.Points.Count > 0)
+            {
+                body.Children.Add(Space(10));
+                body.Children.Add(ToggleRow(false, "line", "Enderezar línea", () => { m.StraightenLine(a.Id); }));
+            }
             // Todo elemento se puede guardar en Favoritos, tal cual está (color, forma, ángulo…).
             if (a.Tool != Tool.Image)
             {
                 body.Children.Add(Space(10));
-                body.Children.Add(ToggleRow(false, "heart", "Agregar a Favoritos", () => { EnsureSelected(); m.SaveFavorite(); }));
+                bool fav = m.IsFavorite(a.Id);
+                body.Children.Add(ToggleRow(fav, fav ? "heartFill" : "heart", "Agregar a Favoritos", () => { EnsureSelected(); m.ToggleFavorite(a.Id); Rebuild(); }));
             }
             if (actions)
             {

@@ -21,6 +21,8 @@ namespace CapturaDeL
         public double Scale { get; set; }
         /// <summary>El texto que tenía, si era un texto.</summary>
         public string Sample { get; set; }
+        /// <summary>El elemento del que salió (para que «Agregar a Favoritos» se pueda activar y desactivar).</summary>
+        public Guid? Source { get; set; }
     }
 
     /// <summary>Una anotación como datos (para Favoritos y para las imágenes que se pueden volver a editar).</summary>

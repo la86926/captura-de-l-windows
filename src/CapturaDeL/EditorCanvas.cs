@@ -333,6 +333,8 @@ namespace CapturaDeL
             }
             foreach (var h in Handles(s))
             {
+                if (h.Key.StartsWith("lg:")) { DrawGhostDot(dc, ToScreen(h.Value)); continue; }
+                if (h.Key == "lmid" || h.Key.StartsWith("lp:")) { DrawGreenDot(dc, ToScreen(h.Value)); continue; }
                 bool round = h.Key is "start" or "end" || h.Key.StartsWith("v:");
                 Color? fill = h.Key == "control" ? Theme.Hex(0xFF9F6E) : h.Key == "src" ? Theme.AccentColor : (Color?)null;
                 DrawHandle(dc, ToScreen(h.Value), !round && h.Key != "src", fill);
@@ -382,6 +384,25 @@ namespace CapturaDeL
             dc.DrawText(ft, new Point(p.X + 6, p.Y + 3));
         }
 
+        static readonly Brush LineGreen = Theme.Brush(0x34C759);
+
+        /// <summary>Punto verde de la línea (se jala para curvarla; doble clic la endereza ahí).</summary>
+        static void DrawGreenDot(DrawingContext dc, Point p)
+        {
+            dc.DrawEllipse(Theme.Brush(0x000000, 50), null, new Point(p.X, p.Y + 0.8), 7.2, 7.2);
+            dc.DrawEllipse(LineGreen, new Pen(Brushes.White, 2), p, 6, 6);
+        }
+
+        /// <summary>Puntito «+» entre dos puntos de la línea: jalándolo nace otro punto verde.</summary>
+        static void DrawGhostDot(DrawingContext dc, Point p)
+        {
+            var pen = new Pen(Theme.Brush(0x34C759, 190), 1.2);
+            dc.DrawEllipse(Theme.Brush(0xFFFFFF, 230), pen, p, 5, 5);
+            var plus = new Pen(Theme.Brush(0x34C759, 220), 1.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            dc.DrawLine(plus, new Point(p.X - 2.5, p.Y), new Point(p.X + 2.5, p.Y));
+            dc.DrawLine(plus, new Point(p.X, p.Y - 2.5), new Point(p.X, p.Y + 2.5));
+        }
+
         static void DrawHandle(DrawingContext dc, Point p, bool square, Color? fill = null)
         {
             var b = fill.HasValue ? new SolidColorBrush(fill.Value) : Brushes.White;
@@ -403,8 +424,19 @@ namespace CapturaDeL
             void Add(string k, Point p) => o.Add(new KeyValuePair<string, Point>(k, a.ToWorld(p)));
             switch (a.Tool)
             {
-                case Tool.Arrow:
                 case Tool.Line:
+                    // Extremos; puntos verdes (lp:i); si no hay ninguno, uno en el medio (lmid);
+                    // y los puntitos «+» entre puntos para agregar otro (lg:k).
+                    Add("start", a.Start); Add("end", a.End);
+                    if (a.Points.Count == 0) Add("lmid", new Point((a.Start.X + a.End.X) / 2, (a.Start.Y + a.End.Y) / 2));
+                    else
+                    {
+                        for (int i = 0; i < a.Points.Count; i++) Add("lp:" + i, a.Points[i]);
+                        var gh = LineCurve.Ghosts(a);
+                        for (int i = 0; i < gh.Count; i++) Add("lg:" + i, gh[i]);
+                    }
+                    break;
+                case Tool.Arrow:
                     Add("start", a.Start); Add("end", a.End);
                     if (a.IsCurved) Add("control", a.CurveMid);
                     break;
@@ -455,7 +487,7 @@ namespace CapturaDeL
         {
             Rect b = a.Tool switch
             {
-                Tool.Arrow or Tool.Line => a.IsCurved ? a.Bounds() : a.Rect,
+                Tool.Arrow or Tool.Line => (a.IsCurved || a.IsBentLine()) ? a.Bounds() : a.Rect,
                 Tool.Pencil or Tool.Highlighter => a.PointsBounds,
                 Tool.Polygon or Tool.Star => a.PolygonBounds,
                 Tool.Text or Tool.Counter => a.Bounds(),
@@ -514,8 +546,17 @@ namespace CapturaDeL
             if (s == null || s.Locked || s.Hidden || !SingleSelection) return null;
             var k = Knob(s);
             if (k.HasValue && (ToScreen(k.Value.k) - p).Length <= tol + 2) return "rotate";
-            foreach (var h in Handles(s)) if ((ToScreen(h.Value) - p).Length <= tol) return h.Key;
-            return null;
+            // El más cercano (los puntitos «+» de la línea quedan junto a los puntos verdes).
+            string best = null; double bestD = double.MaxValue;
+            foreach (var h in Handles(s))
+            {
+                bool ghost = h.Key.StartsWith("lg:");
+                double d = (ToScreen(h.Value) - p).Length;
+                if (d > (ghost ? tol - 1 : tol)) continue;
+                if (ghost) d += 3;
+                if (d < bestD) { bestD = d; best = h.Key; }
+            }
+            return best;
         }
 
         Annotation HitTest(Point img, bool includeLocked = false)
@@ -597,6 +638,13 @@ namespace CapturaDeL
             }
 
             var handle = ctrl ? null : HandleAtScreen(p);
+            // Doble clic en un punto verde de la línea: vuelve a la recta (o se quita si ya estaba recto).
+            if (handle != null && handle.StartsWith("lp:") && e.ClickCount == 2 && m.Selected != null)
+            {
+                m.StraightenLinePoint(m.Selected.Id, int.Parse(handle.Substring(3)));
+                Redraw();
+                return;
+            }
             if (handle != null)
             {
                 var s = m.Selected;
@@ -674,7 +722,8 @@ namespace CapturaDeL
                 Cursor = h switch
                 {
                     "rotate" => Cursors.Hand,
-                    "start" or "end" or "control" or "src" or "font" or "counter" => Cursors.SizeAll,
+                    "start" or "end" or "control" or "src" or "font" or "counter" or "lmid" => Cursors.SizeAll,
+                    var lk when lk.StartsWith("lp:") || lk.StartsWith("lg:") => Cursors.SizeAll,
                     "resize:l" or "resize:r" or "crop:l" or "crop:r" => Cursors.SizeWE,
                     "resize:t" or "resize:b" or "crop:t" or "crop:b" => Cursors.SizeNS,
                     "resize:lt" or "resize:rb" or "crop:lt" or "crop:rb" => Cursors.SizeNWSE,
@@ -722,6 +771,7 @@ namespace CapturaDeL
                         var other = drag == "start" ? orig.End : orig.Start;
                         var q = shift ? Snap45(other, local) : local;
                         if (drag == "start") s.Start = q; else s.End = q;
+                        if (orig.Tool == Tool.Line && orig.Points.Count > 0) s.Points = LineCurve.Remap(orig, s.Start, s.End);
                         if (orig.IsCurved && orig.Control.HasValue)
                         {
                             // Mantiene la curva al mover un extremo.
@@ -742,6 +792,26 @@ namespace CapturaDeL
                     }
                 case "src":
                     { var s = m.Selected; if (s != null) s.Control = img; break; }
+                case "lmid":
+                    { var s = m.Selected; if (s != null) s.Points = new List<Point> { orig.ToLocal(img) }; break; }   // la recta se vuelve parábola
+                case var lp when lp.StartsWith("lp:"):
+                    {
+                        var s = m.Selected; if (s == null) break;
+                        int i = int.Parse(lp.Substring(3));
+                        var pts = orig.Points.ToList();
+                        if (i < pts.Count) { pts[i] = orig.ToLocal(img); s.Points = pts; }
+                        break;
+                    }
+                case var lg when lg.StartsWith("lg:"):
+                    {
+                        // Un puntito «+»: nace otro punto verde ahí.
+                        var s = m.Selected; if (s == null) break;
+                        int k = Math.Min(int.Parse(lg.Substring(3)), orig.Points.Count);
+                        var pts = orig.Points.ToList();
+                        pts.Insert(k, orig.ToLocal(img));
+                        s.Points = pts;
+                        break;
+                    }
                 case "font":
                     {
                         var s = m.Selected; if (s == null) break;
@@ -897,7 +967,7 @@ namespace CapturaDeL
                     }
                 }
             }
-            else if ((d == "move" || d.StartsWith("resize") || d.StartsWith("v:") || d is "rotate" or "start" or "end" or "control" or "src" or "font" or "counter") && !moved)
+            else if ((d == "move" || d.StartsWith("resize") || d.StartsWith("v:") || d.StartsWith("lp:") || d.StartsWith("lg:") || d is "rotate" or "start" or "end" or "control" or "src" or "font" or "counter" or "lmid") && !moved)
             {
                 // Solo un clic: se descarta el punto de deshacer vacío.
                 m.DiscardUndo();

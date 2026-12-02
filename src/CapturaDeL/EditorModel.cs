@@ -351,7 +351,17 @@ namespace CapturaDeL
                 case Tool.Arrow:
                     { var r = Rect; double pad = Math.Max(Width * 2, ArrowHeadLength * 0.55); r.Inflate(pad, pad); return r; }
                 case Tool.Line:
-                    { var r = Rect; r.Inflate(Width * 2, Width * 2); return r; }
+                    {
+                        if (Points.Count > 0)
+                        {
+                            var smp = LineCurve.Samples(this, 10);
+                            var rr = new Rect(smp[0], smp[0]);
+                            foreach (var q in smp) rr.Union(q);
+                            rr.Inflate(Width * 2, Width * 2);
+                            return rr;
+                        }
+                        var r = Rect; r.Inflate(Width * 2, Width * 2); return r;
+                    }
                 default: return Rect;
             }
         }
@@ -395,6 +405,12 @@ namespace CapturaDeL
                         return false;
                     }
                 case Tool.Line:
+                    if (Points.Count > 0)
+                    {
+                        var smp = LineCurve.Samples(this);
+                        for (int i = 1; i < smp.Count; i++) if (DistSeg(p, smp[i - 1], smp[i]) <= Math.Max(Width, 4) / 2 + tol) return true;
+                        return false;
+                    }
                     return DistSeg(p, Start, End) <= Math.Max(Width, 4) / 2 + tol;
                 case Tool.Pencil:
                 case Tool.Highlighter:
@@ -445,7 +461,13 @@ namespace CapturaDeL
         }
 
         /// <summary>Agranda o achica la figura desde un punto (el centro), sin cambiar su forma.</summary>
-        public void ScaleBy(double f, Point c) => TransformPoints(q => new Point(c.X + (q.X - c.X) * f, c.Y + (q.Y - c.Y) * f));
+        /// <summary>La lupa crece o se achica sin mover el punto que amplía (ese solo se mueve con el mouse).</summary>
+        public void ScaleBy(double f, Point c)
+        {
+            var keep = Tool == Tool.Magnifier ? Control : null;
+            TransformPoints(q => new Point(c.X + (q.X - c.X) * f, c.Y + (q.Y - c.Y) * f));
+            if (keep.HasValue) Control = keep;
+        }
 
         public void TransformPoints(Func<Point, Point> f)
         {
@@ -1167,11 +1189,67 @@ namespace CapturaDeL
                 f.Template = AnnotationData.From(c);
                 f.Scale = Scale;
                 if (sel.Tool == Tool.Text) f.Sample = sel.Text;
+                f.Source = sel.Id;
             }
             Favorites.Add(f);
             Settings.Save();
             HUD.Toast("Agregado a Favoritos", "heartFill");
             OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Doble clic en un punto verde: si está curvado vuelve a la recta; si ya estaba recto, se quita.</summary>
+        public void StraightenLinePoint(Guid id, int i)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null || a.Tool != Tool.Line || i < 0 || i >= a.Points.Count) return;
+            var q = a.Points[i]; var spot = LineCurve.StraightSpot(a, q);
+            PushUndo();
+            if ((q - spot).Length < 1.5 * Scale) { a.Points.RemoveAt(i); Notify(); return; }
+            var target = a.Points.ToList();
+            target[i] = spot;
+            AnimateLine(a, a.Points.ToList(), target, null);
+        }
+
+        /// <summary>«Enderezar línea»: todos sus puntos vuelven a la recta y se quitan.</summary>
+        public void StraightenLine(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null || a.Tool != Tool.Line || a.Points.Count == 0) return;
+            PushUndo();
+            AnimateLine(a, a.Points.ToList(), a.Points.Select(q => LineCurve.StraightSpot(a, q)).ToList(), () => { a.Points.Clear(); Notify(); });
+        }
+
+        /// <summary>Los puntos verdes se deslizan a su sitio en un instante (no saltan).</summary>
+        void AnimateLine(Annotation a, List<Point> from, List<Point> to, Action done)
+        {
+            int step = 0; const int steps = 10;
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            timer.Tick += (s, e) =>
+            {
+                step++;
+                if (a.Points.Count != from.Count) { timer.Stop(); return; }
+                double t = (double)step / steps, k = 1 - Math.Pow(1 - t, 3);
+                a.Points = from.Zip(to, (p, q) => new Point(p.X + (q.X - p.X) * k, p.Y + (q.Y - p.Y) * k)).ToList();
+                Notify();
+                if (step >= steps) { timer.Stop(); done?.Invoke(); }
+            };
+            timer.Start();
+        }
+
+        /// <summary>¿Este elemento ya está en Favoritos?</summary>
+        public bool IsFavorite(Guid? id) => id.HasValue && Favorites.Any(f => f.Source == id);
+
+        /// <summary>«Agregar a Favoritos» del clic derecho: lo agrega, o lo quita si ya estaba (nunca se repite).</summary>
+        public void ToggleFavorite(Guid? id)
+        {
+            if (IsFavorite(id))
+            {
+                Favorites.RemoveAll(f => f.Source == id);
+                Settings.Save();
+                HUD.Toast("Quitado de Favoritos", "heart");
+                OptionsChanged?.Invoke();
+            }
+            else SaveFavorite();
         }
 
         /// <summary>Las herramientas de la barra en el orden que eligió el usuario.</summary>
@@ -1181,8 +1259,9 @@ namespace CapturaDeL
             {
                 var list = new List<Tool>();
                 foreach (var s in Settings.Current.ToolOrder ?? new List<string>())
-                    if (Enum.TryParse(s, out Tool t) && ToolInfo.Toolbar.Contains(t) && !list.Contains(t)) list.Add(t);
+                    if (Enum.TryParse(s, out Tool t) && (ToolInfo.Toolbar.Contains(t) || t == Tool.Image) && !list.Contains(t)) list.Add(t);
                 foreach (var t in ToolInfo.Toolbar) if (!list.Contains(t)) list.Add(t);
+                if (!list.Contains(Tool.Image)) list.Add(Tool.Image);     // el botón «Agregar imagen» también se mueve
                 return list;
             }
         }
