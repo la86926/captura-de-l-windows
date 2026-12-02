@@ -391,7 +391,16 @@ namespace CapturaDeL
         static void DrawMagnifier(DrawingContext dc, Annotation a, EditorModel m)
         {
             var r = a.Rect;
-            if (r.Width <= 2 || r.Height <= 2) return;
+            if (r.Width <= 2 || r.Height <= 2)
+            {
+                // Recién empezada: solo se ve el punto que se va a ampliar.
+                if (a.Control.HasValue)
+                {
+                    double d0 = 160 * m.Scale / Math.Max(1.05, a.Zoom);
+                    dc.DrawEllipse(null, new Pen(new SolidColorBrush(a.Color), Math.Max(1, a.Width * 0.5)), a.Control.Value, d0 / 2, d0 / 2);
+                }
+                return;
+            }
             double z = Math.Max(1.05, a.Zoom);
             var src = a.Control ?? new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
             double sw = r.Width / z, sh = r.Height / z;
@@ -415,14 +424,15 @@ namespace CapturaDeL
             var lens = MagnifierShape(a, r);
             dc.DrawGeometry(Brushes.White, null, lens);
             dc.PushClip(lens);
-            var full = new Rect(0, 0, m.Image.PixelWidth, m.Image.PixelHeight);
+            var baseImg = m.PixelSource().img;              // con las imágenes agregadas o unidas
+            var full = new Rect(0, 0, baseImg.PixelWidth, baseImg.PixelHeight);
             var vis = Rect.Intersect(srcRect, full);
             if (!vis.IsEmpty && vis.Width >= 1 && vis.Height >= 1)
             {
-                var ir = Imaging.Clamp(new Int32Rect((int)Math.Floor(vis.X), (int)Math.Floor(vis.Y), (int)Math.Ceiling(vis.Width), (int)Math.Ceiling(vis.Height)), m.Image.PixelWidth, m.Image.PixelHeight);
+                var ir = Imaging.Clamp(new Int32Rect((int)Math.Floor(vis.X), (int)Math.Floor(vis.Y), (int)Math.Ceiling(vis.Width), (int)Math.Ceiling(vis.Height)), baseImg.PixelWidth, baseImg.PixelHeight);
                 if (ir.Width > 0 && ir.Height > 0)
                 {
-                    var piece = new CroppedBitmap(m.Image, ir);
+                    var piece = new CroppedBitmap(baseImg, ir);
                     var dst = new Rect(r.X + (ir.X - srcRect.X) * z, r.Y + (ir.Y - srcRect.Y) * z, ir.Width * z, ir.Height * z);
                     dc.DrawImage(piece, dst);
                 }
@@ -698,6 +708,12 @@ namespace CapturaDeL
                 if (r.Width < 2 * (radius + half)) x = c.X;
                 b1 = new Point(x - half, y); b2 = new Point(x + half, y);
             }
+            // La base entra bien adentro de la caja (por debajo de las esquinas redondeadas): sin huecos entre colita y caja.
+            var bmid = new Point((b1.X + b2.X) / 2, (b1.Y + b2.Y) / 2);
+            double tcx = c.X - bmid.X, tcy = c.Y - bmid.Y, dcen = Math.Max(0.001, Math.Sqrt(tcx * tcx + tcy * tcy));
+            double depth = Math.Min(Math.Max(radius * 1.15, half) + 2, dcen * 0.9);
+            b1 = new Point(b1.X + tcx / dcen * depth, b1.Y + tcy / dcen * depth);
+            b2 = new Point(b2.X + tcx / dcen * depth, b2.Y + tcy / dcen * depth);
             // Lados apenas curvados: se ve como un globo de diálogo, no como una flecha.
             var bm = new Point((b1.X + b2.X) / 2, (b1.Y + b2.Y) / 2);
             Point Ctrl(Point b) { var mid = new Point((b.X + tip.X) / 2, (b.Y + tip.Y) / 2); return new Point(mid.X + (bm.X - mid.X) * 0.18, mid.Y + (bm.Y - mid.Y) * 0.18); }
@@ -734,7 +750,8 @@ namespace CapturaDeL
                 double tx = p1.X - mid.X, ty = p1.Y - mid.Y, tl = Math.Max(0.001, Math.Sqrt(tx * tx + ty * ty));
                 tx /= tl; ty /= tl;
                 var shaftEnd = new Point(p1.X - tx * head * 0.8, p1.Y - ty * head * 0.8);
-                var brush = new SolidColorBrush(Color.FromArgb(230, a.Color.R, a.Color.G, a.Color.B));
+                var lc = m.CounterLinkColor ?? a.Color;
+                var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * Math.Max(0.05, Math.Min(1, m.CounterLinkOpacity))), lc.R, lc.G, lc.B));
                 var g = new StreamGeometry();
                 using (var c = g.Open()) { c.BeginFigure(p0, false, false); c.QuadraticBezierTo(mid, shaftEnd, true, true); }
                 dc.DrawGeometry(null, new Pen(brush, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, g);
@@ -778,14 +795,14 @@ namespace CapturaDeL
 
         static void DrawHide(DrawingContext dc, Annotation a, EditorModel m)
         {
-            var img = m.Image;
+            var (img, srcKey) = m.PixelSource();            // con las imágenes agregadas o unidas
             var r = Rect.Intersect(a.Rect, new Rect(0, 0, img.PixelWidth, img.PixelHeight));
             if (r.IsEmpty || r.Width < 2 || r.Height < 2) return;
             var ir = new Int32Rect((int)Math.Floor(r.X), (int)Math.Floor(r.Y), (int)Math.Ceiling(r.Width), (int)Math.Ceiling(r.Height));
             ir = Imaging.Clamp(ir, img.PixelWidth, img.PixelHeight);
             var dest = new Rect(ir.X, ir.Y, ir.Width, ir.Height);
             if (a.BlurMode == BlurMode.Blackout) { dc.DrawRectangle(Brushes.Black, null, dest); return; }
-            string key = $"{a.BlurMode}-{ir.X}-{ir.Y}-{ir.Width}-{ir.Height}-{(int)(a.Intensity * 100)}-{m.ImageVersion}";
+            string key = $"{a.BlurMode}-{ir.X}-{ir.Y}-{ir.Width}-{ir.Height}-{(int)(a.Intensity * 100)}-{srcKey.GetHashCode()}";
             if (!m.HideCache.TryGetValue(key, out var outImg))
             {
                 double k = m.Scale / 2;

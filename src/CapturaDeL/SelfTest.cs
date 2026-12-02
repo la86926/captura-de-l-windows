@@ -491,14 +491,27 @@ namespace CapturaDeL
                 m.SampleColor(new Point(35, 35));
                 Check(Math.Abs(m.Color.R - 12) < 8 && Math.Abs(m.Color.G - 200) < 8 && Math.Abs(m.Color.B - 90) < 8, $"cuentagotas: toma el color ({Theme.ToHex(m.Color)})");
                 // Unir capturas.
-                int w0 = m.Image.PixelWidth, h0 = m.Image.PixelHeight;
+                int w0 = m.Image.PixelWidth, h0 = m.Image.PixelHeight, n0 = m.Annotations.Count;
                 m.Join(new List<BitmapSource> { m.Image }, true);
                 Check(m.Image.PixelWidth == w0 * 2 && m.Image.PixelHeight == h0, "unir al lado");
+                Check(m.Annotations.Count(x => x.Tool == Tool.Image) == 2 && m.Annotations.Count == n0 + 2, "las capturas unidas son imágenes que se mueven");
+                Check(!Imaging.IsBlank(m.PixelSource().img), "ocultar y la lupa ven las imágenes unidas");
                 m.Undo();
                 m.Join(new List<BitmapSource> { m.Image, m.Image }, false);
-                Check(m.Image.PixelHeight == h0 * 3, "unir debajo (dos)");
+                Check(m.Image.PixelHeight == h0 * 3 && m.Annotations.Count(x => x.Tool == Tool.Image) == 3, "unir debajo (dos)");
+                var low = m.Annotations.Last(x => x.Tool == Tool.Image);
+                low.Move(0, -h0 * 2);
+                Check(Math.Abs(low.Rect.Y) < 0.5, "una imagen unida se puede subir");
                 m.Undo();
-                Check(m.Image.PixelWidth == w0 && m.Image.PixelHeight == h0, "deshacer la unión");
+                Check(m.Image.PixelWidth == w0 && m.Image.PixelHeight == h0 && m.Annotations.Count == n0, "deshacer la unión");
+                // Globo: la colita entra en la caja (sin hueco).
+                var tailG = EditorRender.BubbleTail(tb, 10, tx.Control.Value, tx.FontSize);
+                var inner = tb; inner.Inflate(-12, -12);
+                Check(tailG != null && tailG.Bounds.IntersectsWith(inner), "la colita se une a la caja");
+                // Flechas del paso a paso: transparencia y color.
+                m.SetCounterLinkOpacity(0.35); m.SetCounterLinkColor(Color.FromRgb(0, 122, 255));
+                Check(Math.Abs(m.CounterLinkOpacity - 0.35) < 0.001 && m.CounterLinkColor.HasValue, "flechas con transparencia y color");
+                m.SetCounterLinkColor(null); m.SetCounterLinkOpacity(0.9);
                 // El orden de la barra trae las herramientas nuevas junto a su vecina.
                 var ord = m.ToolOrder;
                 Check(ord.IndexOf(Tool.Formula) == ord.IndexOf(Tool.Text) + 1 && ord.Contains(Tool.TextGrab), "herramientas nuevas en la barra");

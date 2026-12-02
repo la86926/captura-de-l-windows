@@ -890,6 +890,8 @@ namespace CapturaDeL
                 drop.Margin = new Thickness(0, 4, 0, 0);
                 drop.Click += (s, e) => { pop.IsOpen = false; BeginEyedropper(); };
                 sp.Children.Add(drop);
+                // El código del color, para copiarlo.
+                sp.Children.Add(HexRow(box ? M.TextBoxColor : M.Color, c => M.CopyHex(c)));
                 return new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = sp };
             }
             pop = OpenPopup(target, Build());
@@ -968,6 +970,7 @@ namespace CapturaDeL
                 // Paso a paso: cada número se une con el siguiente con una flecha suave.
                 var steps = StepsToggle(() => { pop.IsOpen = false; });
                 sp.Children.Add(steps);
+                if (M.CounterArrows) sp.Children.Add(CounterLinkOptions(() => { pop.IsOpen = false; }));
                 sp.Children.Add(new Border { Height = 1, Background = Theme.Line, Margin = new Thickness(0, 6, 0, 6) });
                 sp.Children.Add(UI.Text("Tamaño", 13));
                 var sizes = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
@@ -985,6 +988,57 @@ namespace CapturaDeL
                 pop = OpenPopup(b, new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = sp });
             };
             return b;
+        }
+
+        /// <summary>Flechas del «Paso a paso»: qué tan transparentes y de qué color.</summary>
+        public static FrameworkElement CounterLinkOptionsFor(EditorModel M, Action changed, double width = 260)
+        {
+            var sp = new StackPanel { Margin = new Thickness(0, 6, 0, 2) };
+            var head = new DockPanel();
+            head.Children.Add(Icons.Make("contrast", 11, Theme.TextSoft));
+            var tt = UI.Text("Transparencia", 11, FontWeights.SemiBold, Theme.TextSoft); tt.Margin = new Thickness(6, 0, 0, 0);
+            head.Children.Add(tt);
+            sp.Children.Add(head);
+            var sl = UI.Slider(0, 0.9, 1 - M.CounterLinkOpacity, v => M.SetCounterLinkOpacity(1 - v), width);
+            sl.Margin = new Thickness(0, 4, 0, 6);
+            sp.Children.Add(sl);
+            var row = new WrapPanel();
+            bool auto = !M.CounterLinkColor.HasValue;
+            var autoB = new Button { Content = UI.Text("Auto", 10, FontWeights.SemiBold), Padding = new Thickness(6, 1, 6, 1), Height = 20, Margin = new Thickness(0, 0, 5, 0), Cursor = Cursors.Hand, Style = Theme.Style("IconBtn"), Background = auto ? Theme.AccentSoft : Theme.Brush(0x000000, 15) };
+            autoB.Click += (s, e) => { M.SetCounterLinkColor(null); changed?.Invoke(); };
+            row.Children.Add(autoB);
+            foreach (var (name, hex) in Theme.NamedColors.Take(8))
+            {
+                var col = Theme.Hex(hex);
+                bool on = M.CounterLinkColor.HasValue && M.CounterLinkColor.Value == col;
+                var dot = new Button { Width = 18, Height = 18, Margin = new Thickness(0, 0, 4, 0), Cursor = Cursors.Hand, Style = Theme.Style("IconBtn"),
+                    Content = new Ellipse { Width = 15, Height = 15, Fill = new SolidColorBrush(col), Stroke = on ? Theme.Accent : Theme.Brush(0x000000, 40), StrokeThickness = on ? 2 : 1 } };
+                dot.Click += (s, e) => { M.SetCounterLinkColor(col); changed?.Invoke(); };
+                UI.Tip(dot, name, true);
+                row.Children.Add(dot);
+            }
+            sp.Children.Add(row);
+            return sp;
+        }
+
+        FrameworkElement CounterLinkOptions(Action changed) => CounterLinkOptionsFor(M, changed);
+
+        /// <summary>Código del color (p. ej. «#FF2D2D») con un botón para copiarlo.</summary>
+        public static FrameworkElement HexRow(Color? c, Action<Color> copy)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0), Height = 24 };
+            if (!c.HasValue) return row;
+            var col = c.Value;
+            var dot = new Ellipse { Width = 14, Height = 14, Fill = new SolidColorBrush(col), Stroke = Theme.Brush(0x000000, 40), StrokeThickness = 1, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(dot);
+            var b = new Button { Width = 26, Height = 22, Cursor = Cursors.Hand, Style = Theme.Style("IconBtn"), Background = Theme.AccentSoft, Content = Icons.Make("copy", 12, Theme.Accent, 1.8) };
+            b.Click += (s, e) => copy(col);
+            UI.Tip(b, "Copiar el código", true);
+            DockPanel.SetDock(b, Dock.Right);
+            row.Children.Add(b);
+            var t = new TextBox { Text = $"#{col.R:X2}{col.G:X2}{col.B:X2}", IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontFamily = Theme.FontMono, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            row.Children.Add(t);
+            return row;
         }
 
         /// <summary>Interruptor «Paso a paso» (flechas entre los números).</summary>
@@ -1586,6 +1640,8 @@ namespace CapturaDeL
             var mods = Keyboard.Modifiers;
             bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0, alt = (mods & ModifierKeys.Alt) != 0;
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            // Espacio mientras se dibuja: mueve lo que se está dibujando (nada más).
+            if (key == Key.Space && canvas.IsDrawing) { e.Handled = true; return; }
 
             var pin = Settings.Current.LocalPin;
             if (pin != null && pin.Vk == (uint)KeyInterop.VirtualKeyFromKey(key) && pin.Mods == ModsOf(mods)) { Pin(); e.Handled = true; return; }

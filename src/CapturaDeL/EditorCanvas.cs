@@ -45,6 +45,26 @@ namespace CapturaDeL
         Annotation draft;
         string drag;            // "draw","move","resize:xx","start","end","control","v:i","src","font","counter","rotate","crop:xx","pan"
         Point downScreen, downImg, lastImg;
+        Vector srcGrab;
+        /// <summary>¿Se está dibujando algo nuevo con el ratón? (Espacio lo mueve entonces).</summary>
+        public bool IsDrawing => drag == "draw" && draft != null;                 // desde dónde se tomó el lugar ampliado de la lupa
+        Point? eyedropScreen;           // dónde está el puntero con el cuentagotas
+        BitmapSource eyedropImg;        // la captura tal como se ve, para la lupa del cuentagotas
+
+        /// <summary>Lupa cuyo lugar ampliado (todo su círculo) está bajo el puntero.</summary>
+        Annotation MagnifierSourceAt(Point p)
+        {
+            for (int i = m.Annotations.Count - 1; i >= 0; i--)
+            {
+                var a = m.Annotations[i];
+                if (a.Tool != Tool.Magnifier || a.Hidden || a.Locked || !a.Control.HasValue) continue;
+                double z = Math.Max(1.05, a.Zoom), pad = 4 / Zoom;
+                var c = a.Control.Value;
+                var r = new Rect(c.X - a.Rect.Width / z / 2 - pad, c.Y - a.Rect.Height / z / 2 - pad, a.Rect.Width / z + pad * 2, a.Rect.Height / z + pad * 2);
+                if (EditorRender.MagnifierShape(a, r).FillContains(p)) return a;
+            }
+            return null;
+        }
         Annotation orig;
         List<Annotation> moveOriginals;
         Rect origCrop;
@@ -278,9 +298,66 @@ namespace CapturaDeL
 
         bool SingleSelection => m.SelectionIds.Count == 1;
 
+        /// <summary>Lupa del cuentagotas: los píxeles alrededor del puntero, el del centro marcado, y su código.</summary>
+        void DrawEyedropLoupe(DrawingContext dc)
+        {
+            if (!m.Eyedropping || eyedropScreen == null || !InEditArea(eyedropScreen.Value)) return;
+            eyedropImg ??= m.Export();
+            var img = eyedropImg;
+            var vp = eyedropScreen.Value;
+            var pi = ToImage(vp);
+            var L = m.Layout();
+            int px = (int)Math.Floor(pi.X + L.Origin.X), py = (int)Math.Floor(pi.Y + L.Origin.Y);
+            const int n = 11; const double cell = 11, side = n * cell;
+            var c = new Point(vp.X + side / 2 + 26, vp.Y - side / 2 - 26);
+            if (c.X + side / 2 > ActualWidth - 8) c.X = vp.X - side / 2 - 26;
+            if (c.Y - side / 2 < 8) c.Y = vp.Y + side / 2 + 26;
+            var box = new Rect(c.X - side / 2, c.Y - side / 2, side, side);
+            var circle = new EllipseGeometry(box);
+            dc.DrawEllipse(Brushes.White, new Pen(Theme.Brush(0x000000, 40), 1), c, side / 2 + 3, side / 2 + 3);
+            dc.PushClip(circle);
+            dc.DrawRectangle(Theme.Brush(0xD9D9D9), null, box);
+            int half = n / 2;
+            var src = new Int32Rect(px - half, py - half, n, n);
+            int x0 = Math.Max(0, src.X), y0 = Math.Max(0, src.Y);
+            int x1 = Math.Min(img.PixelWidth, src.X + n), y1 = Math.Min(img.PixelHeight, src.Y + n);
+            if (x1 > x0 && y1 > y0)
+            {
+                var piece = new CroppedBitmap(img, new Int32Rect(x0, y0, x1 - x0, y1 - y0));
+                var dst = new Rect(box.X + (x0 - src.X) * cell, box.Y + (y0 - src.Y) * cell, (x1 - x0) * cell, (y1 - y0) * cell);
+                var dg = new DrawingGroup();
+                RenderOptions.SetBitmapScalingMode(dg, BitmapScalingMode.NearestNeighbor);
+                using (var g = dg.Open()) g.DrawImage(piece, dst);
+                dc.DrawDrawing(dg);
+            }
+            var grid = new Pen(Theme.Brush(0x000000, 20), 0.5);
+            for (int k = 1; k < n; k++)
+            {
+                dc.DrawLine(grid, new Point(box.X + k * cell, box.Y), new Point(box.X + k * cell, box.Bottom));
+                dc.DrawLine(grid, new Point(box.X, box.Y + k * cell), new Point(box.Right, box.Y + k * cell));
+            }
+            var mid = new Rect(box.X + half * cell - 1, box.Y + half * cell - 1, cell + 2, cell + 2);
+            dc.DrawRectangle(null, new Pen(Theme.Brush(0x000000, 200), 2.5), mid);
+            dc.DrawRectangle(null, new Pen(Brushes.White, 1.2), mid);
+            dc.Pop();
+            dc.DrawEllipse(null, new Pen(Brushes.White, 3), c, side / 2, side / 2);
+            // El código del color, debajo.
+            if (px >= 0 && py >= 0 && px < img.PixelWidth && py < img.PixelHeight)
+            {
+                var bytes = new byte[4];
+                new FormatConvertedBitmap(new CroppedBitmap(img, new Int32Rect(px, py, 1, 1)), PixelFormats.Bgra32, null, 0).CopyPixels(bytes, 4, 0);
+                string hex = $"#{bytes[2]:X2}{bytes[1]:X2}{bytes[0]:X2}";
+                var ft = new FormattedText(hex, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Theme.FontMono, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 12, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                var pill = new Rect(c.X - ft.Width / 2 - 9, box.Bottom + 7, ft.Width + 18, ft.Height + 7);
+                dc.DrawRoundedRectangle(Theme.Brush(0x000000, 200), null, pill, pill.Height / 2, pill.Height / 2);
+                dc.DrawText(ft, new Point(pill.X + 9, pill.Y + 3.5));
+            }
+        }
+
         void DrawOverlay()
         {
             using var dc = overlay.RenderOpen();
+            DrawEyedropLoupe(dc);
             if (m.CropMode)
             {
                 var r = m.CropDraft;
@@ -660,6 +737,22 @@ namespace CapturaDeL
             }
 
             var handle = ctrl ? null : HandleAtScreen(p);
+            if (handle == "src" && m.Selected?.Control != null) srcGrab = m.Selected.Control.Value - downImg;
+            // El lugar que amplía la lupa se toma desde cualquier parte de su círculo.
+            if (handle == null && !ctrl && MagnifierSourceAt(downImg) is Annotation srcMag)
+            {
+                m.SelectOnly(srcMag.Id);
+                srcGrab = srcMag.Control.Value - downImg;
+                m.PushUndo();
+                orig = srcMag.Clone();
+                drag = "src";
+                m.FrozenExtent = m.CanvasExtent;
+                Cursor = Cursors.Hand;
+                CaptureMouse();
+                SelectionChanged?.Invoke();
+                Redraw();
+                return;
+            }
             // Doble clic en un punto verde de la línea: vuelve a la recta (o se quita si ya estaba recto).
             if (handle != null && handle.StartsWith("lp:") && e.ClickCount == 2 && m.Selected != null)
             {
@@ -745,6 +838,8 @@ namespace CapturaDeL
                 return;
             }
             draft = m.NewAnnotation(m.Tool, downImg);
+            // Lupa: primero el punto que se amplía (donde se hizo clic); al jalar, sale la lupa grande.
+            if (m.Tool == Tool.Magnifier && m.MagnifierDetached) draft.Control = downImg;
             drag = "draw";
             m.FrozenExtent = m.CanvasExtent;
             CaptureMouse();
@@ -753,6 +848,8 @@ namespace CapturaDeL
         protected override void OnMouseMove(MouseEventArgs e)
         {
             var p = e.GetPosition(this);
+            if (m.Eyedropping) { eyedropScreen = p; DrawOverlay(); }
+            else if (eyedropScreen != null) { eyedropScreen = null; eyedropImg = null; DrawOverlay(); }
             if (drag == null)
             {
                 string h = editing == null ? HandleAtScreen(p) : null;
@@ -770,7 +867,8 @@ namespace CapturaDeL
                     "crop:move" => Cursors.SizeAll,
                     "crop:new" => Cursors.Cross,
                     _ when h != null && h.StartsWith("v:") => Cursors.Cross,
-                    _ when m.Eyedropping && InEditArea(p) => EyedropperCursor,
+                    _ when m.Eyedropping && InEditArea(p) => Cursors.Cross,
+                    _ when InEditArea(p) && MagnifierSourceAt(ToImage(p)) != null => Cursors.Hand,
                     _ => !InEditArea(p) ? Cursors.Arrow : (HitTest(ToImage(p)) != null ? Cursors.SizeAll : m.Tool == Tool.Select ? Cursors.Arrow : (m.Tool == Tool.Text ? Cursors.IBeam : Cursors.Cross)),
                 };
                 return;
@@ -787,7 +885,10 @@ namespace CapturaDeL
                     Redraw();
                     return;
                 case "draw":
-                    UpdateDraft(img, shift);
+                    // Con Espacio apretado, el área entera se mueve (como al capturar) y luego se sigue estirando.
+                    if (Keyboard.IsKeyDown(Key.Space) && draft != null && !(draft.Tool is Tool.Pencil or Tool.Highlighter))
+                        draft.Move(img.X - lastImg.X, img.Y - lastImg.Y);
+                    else UpdateDraft(img, shift);
                     break;
                 case "move":
                     {
@@ -831,7 +932,7 @@ namespace CapturaDeL
                         break;
                     }
                 case "src":
-                    { var s = m.Selected; if (s != null) s.Control = img; break; }
+                    { var s = m.Selected; if (s != null) s.Control = img + srcGrab; break; }   // sin saltar al centro
                 case "lmid":
                     { var s = m.Selected; if (s != null) s.Points = new List<Point> { orig.ToLocal(img) }; break; }   // la recta se vuelve parábola
                 case var lp when lp.StartsWith("lp:"):
@@ -992,7 +1093,7 @@ namespace CapturaDeL
                         else a.Start = new Point(c.X - side / 2, c.Y - side / 2);
                         a.End = new Point(a.Start.X + side, a.Start.Y + side);
                     }
-                    else if (m.MagnifierDetached)
+                    else if (m.MagnifierDetached && a.Control == null)
                     {
                         var r = a.Rect;
                         a.Control = new Point(r.X - r.Width * 0.8, r.Bottom + r.Height * 0.5);
@@ -1064,6 +1165,24 @@ namespace CapturaDeL
                 case Tool.Arrow:
                     a.End = shift ? Snap45(a.Start, img) : img;
                     break;
+                case Tool.Magnifier when a.Control.HasValue:
+                    {
+                        // La lupa grande es un círculo perfecto centrado en el puntero; crece mientras más lejos se jala.
+                        double dist = (img - a.Control.Value).Length;
+                        // Todavía solo el punto (un temblor del ratón no dibuja una lupa encima).
+                        if (dist < 10 * m.Scale) { a.Start = a.End = a.Control.Value; break; }
+                        double side = Math.Max(64 * m.Scale, Math.Min(dist, 480 * m.Scale));
+                        a.Start = new Point(img.X - side / 2, img.Y - side / 2);
+                        a.End = new Point(img.X + side / 2, img.Y + side / 2);
+                        break;
+                    }
+                case Tool.Magnifier:
+                    {
+                        // Sin «Mostrar otro lugar»: también un círculo perfecto.
+                        double dx = img.X - a.Start.X, dy = img.Y - a.Start.Y, s = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                        a.End = new Point(a.Start.X + Math.Sign(dx == 0 ? 1 : dx) * s, a.Start.Y + Math.Sign(dy == 0 ? 1 : dy) * s);
+                        break;
+                    }
                 default:
                     if (shift)
                     {
@@ -1518,6 +1637,8 @@ namespace CapturaDeL
             {
                 a.Text = text;
                 a.Spans = spans.Where(s => s.Start < text.Length).ToList();
+                // Globo: nace con su colita (el punto verde la mueve).
+                if (a.TextStyle == TextStyle.Bubble && a.Control == null) a.Control = EditorModel.DefaultBubbleTip(a);
                 m.Select(a.Id);
             }
             m.Notify();

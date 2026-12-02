@@ -661,8 +661,9 @@ namespace CapturaDeL
         {
             var area = Rect.Intersect(r, FullRect);
             if (area.IsEmpty || area.Width < 4 || area.Height < 4) return;
-            var ir = Imaging.Clamp(new Int32Rect((int)Math.Floor(area.X), (int)Math.Floor(area.Y), (int)Math.Ceiling(area.Width), (int)Math.Ceiling(area.Height)), Image.PixelWidth, Image.PixelHeight);
-            var part = new CroppedBitmap(Image, ir);
+            var src = PixelSource().img;
+            var ir = Imaging.Clamp(new Int32Rect((int)Math.Floor(area.X), (int)Math.Floor(area.Y), (int)Math.Ceiling(area.Width), (int)Math.Ceiling(area.Height)), src.PixelWidth, src.PixelHeight);
+            var part = new CroppedBitmap(src, ir);
             part.Freeze();
             string text = ((await Ocr.Recognize(part)) ?? "").Trim();
             if (text.Length == 0) { HUD.Toast("No encontré texto ahí", "textGrab"); return; }
@@ -684,7 +685,15 @@ namespace CapturaDeL
             var conv = new FormatConvertedBitmap(new CroppedBitmap(img, new Int32Rect(x, y, 1, 1)), PixelFormats.Bgra32, null, 0);
             conv.CopyPixels(px, 4, 0);
             AddCustomColor(Color.FromRgb(px[2], px[1], px[0]), true);
-            HUD.Toast("Color agregado a «Mis colores»", "eyedropper");
+            HUD.Toast($"#{px[2]:X2}{px[1]:X2}{px[0]:X2} agregado a «Mis colores»", "eyedropper");
+        }
+
+        /// <summary>Copia el código de un color (p. ej. «#FF2D2D»).</summary>
+        public void CopyHex(Color c)
+        {
+            string s = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            try { System.Windows.Clipboard.SetText(s); } catch { }
+            HUD.Toast($"Código {s} copiado", "copy");
         }
 
         // ---------- Unir capturas ----------
@@ -704,34 +713,82 @@ namespace CapturaDeL
             if (imgs.Count > 0) Join(imgs, horizontal);
         }
 
+        /// <summary>
+        /// Las capturas quedan como imágenes sobre un lienzo blanco: cada una se mueve, se agranda o se achica
+        /// (al lado: del mismo alto; debajo: del mismo ancho). Lo ya dibujado queda encima.
+        /// </summary>
         public void Join(List<BitmapSource> imgs, bool horizontal)
         {
-            double W = Image.PixelWidth, H = Image.PixelHeight;
+            double baseW = Image.PixelWidth, baseH = Image.PixelHeight, W = baseW, H = baseH;
+            double x = horizontal ? baseW : 0, y = horizontal ? 0 : baseH;
+            var placed = new List<Annotation>();
             foreach (var g in imgs)
             {
-                if (horizontal) { W += g.PixelWidth; H = Math.Max(H, g.PixelHeight); }
-                else { H += g.PixelHeight; W = Math.Max(W, g.PixelWidth); }
+                double w = g.PixelWidth, h = g.PixelHeight;
+                double f = horizontal ? baseH / Math.Max(1, h) : baseW / Math.Max(1, w);
+                w = Math.Max(1, Math.Round(w * f)); h = Math.Max(1, Math.Round(h * f));
+                var a = new Annotation { Tool = Tool.Image, Image = g, Start = new Point(x, y), End = new Point(x + w, y + h), Name = "Imagen unida", Color = Color };
+                placed.Add(a);
+                if (horizontal) { x += w; W = x; H = Math.Max(H, h); } else { y += h; H = y; W = Math.Max(W, w); }
             }
-            if (W > 30000 || H > 30000) return;
+            if (placed.Count == 0 || W > 30000 || H > 30000) return;
             var dv = new DrawingVisual();
-            using (var dc = dv.RenderOpen())
-            {
-                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, W, H));
-                double x = 0, y = 0;
-                foreach (var g in new[] { Image }.Concat(imgs))
-                {
-                    dc.DrawImage(g, new Rect(x, y, g.PixelWidth, g.PixelHeight));
-                    if (horizontal) x += g.PixelWidth; else y += g.PixelHeight;
-                }
-            }
-            var outImg = Imaging.ToBgra(Imaging.Render(dv, (int)W, (int)H));
+            using (var dc = dv.RenderOpen()) dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, W, H));
+            var blank = Imaging.ToBgra(Imaging.Render(dv, (int)W, (int)H));
             PushUndo();
-            Image = outImg;
+            var layers = new List<Annotation>(placed);
+            // La captura de ahora también pasa a ser una imagen que se mueve (si no era ya un lienzo en blanco).
+            if (!IsBlankCanvas(Image))
+                layers.Insert(0, new Annotation { Tool = Tool.Image, Image = Image, Start = new Point(0, 0), End = new Point(baseW, baseH), Name = "Captura", Color = Color });
+            Annotations.InsertRange(0, layers);
+            Image = blank;
             ImageVersion++; HideCache.Clear(); edgeColor = null;
             CropDraft = FullRect;
+            Tool = Tool.Select;
+            SelectOnly(placed[placed.Count - 1].Id);
             HUD.Toast(imgs.Count == 1 ? "Captura unida" : imgs.Count + " capturas unidas", horizontal ? "splitH" : "splitV");
             Changed?.Invoke();
             OptionsChanged?.Invoke();
+        }
+
+        /// <summary>¿Es un lienzo en blanco (de una unión anterior)?</summary>
+        static bool IsBlankCanvas(BitmapSource img)
+        {
+            var small = new TransformedBitmap(new FormatConvertedBitmap(img, PixelFormats.Bgra32, null, 0), new ScaleTransform(12.0 / img.PixelWidth, 12.0 / img.PixelHeight));
+            int w = small.PixelWidth, h = small.PixelHeight;
+            var px = new byte[w * h * 4];
+            small.CopyPixels(px, w * 4, 0);
+            for (int i = 0; i < px.Length; i++) if (i % 4 != 3 && px[i] < 250) return false;
+            return true;
+        }
+
+        // ---------- Captura con las imágenes pegadas (para Ocultar, la Lupa y Copiar texto) ----------
+
+        string pixelKey;
+        BitmapSource pixelImg;
+
+        /// <summary>La captura tal como se ve con las imágenes agregadas o unidas encima (sin lo demás dibujado).</summary>
+        public (BitmapSource img, string key) PixelSource()
+        {
+            var imgs = Annotations.Where(a => a.Tool == Tool.Image && !a.Hidden && a.Image != null).ToList();
+            if (imgs.Count == 0) return (Image, "b" + ImageVersion);
+            string key = "c" + ImageVersion + "|" + string.Join(";", imgs.Select(a => $"{a.Id.ToString().Substring(0, 8)}{(int)a.Rect.X},{(int)a.Rect.Y},{(int)a.Rect.Width},{(int)a.Rect.Height},{(int)a.Rotation}"));
+            if (pixelKey == key && pixelImg != null) return (pixelImg, key);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawImage(Image, FullRect);
+                foreach (var a in imgs)
+                {
+                    bool rot = a.IsRotated;
+                    if (rot) { var p = a.Pivot; dc.PushTransform(new RotateTransform(a.Rotation, p.X, p.Y)); }
+                    dc.DrawImage(a.Image, a.Rect);
+                    if (rot) dc.Pop();
+                }
+            }
+            pixelImg = Imaging.ToBgra(Imaging.Render(dv, Image.PixelWidth, Image.PixelHeight));
+            pixelKey = key;
+            return (pixelImg, key);
         }
 
         /// <summary>Vuelve a leer el elemento elegido (tras agrandarlo con el ratón) sin cambiar la selección.</summary>
@@ -820,6 +877,9 @@ namespace CapturaDeL
         public int CounterStart = 1;
         /// <summary>Paso a paso: cada número se une con el siguiente con una flecha suave.</summary>
         public bool CounterArrows;
+        /// <summary>Flechas del paso a paso: qué tan visibles (1 = sólidas) y su color (null = el de cada número).</summary>
+        public double CounterLinkOpacity = 0.9;
+        public Color? CounterLinkColor;
         /// <summary>Sello elegido (símbolo o emoji) y su tamaño.</summary>
         public string StampGlyph = "checkmark";
         public double StampSizePt = 44;
@@ -1126,6 +1186,8 @@ namespace CapturaDeL
         public void SetWidth(double w) { WidthPt = w; ApplyToSelected(a => { if (ToolInfo.UsesWidth(a.Tool)) a.Width = w * Scale; }, "width"); }
         public void SetFontSize(double f) { FontSizePt = f; ApplyToSelected(a => { if (a.Tool is Tool.Text or Tool.Formula) a.FontSize = f * Scale; }); }
         public void SetCounterArrows(bool on) { CounterArrows = on; NotifyOptions(); }
+        public void SetCounterLinkOpacity(double v) { CounterLinkOpacity = Math.Max(0.05, Math.Min(1, v)); Changed?.Invoke(); SaveLast(); }
+        public void SetCounterLinkColor(Color? c) { CounterLinkColor = c; NotifyOptions(); }
         public void SetStampGlyph(string g) { StampGlyph = g; ApplyToSelected(a => { if (a.Tool == Tool.Stamp) a.Text = g; }); }
         public void SetStampSize(double v) { StampSizePt = v; ApplyToSelected(a => { if (a.Tool == Tool.Stamp) a.FontSize = v * Scale; }, "stampSize"); }
         public void SetArrowStyle(ArrowStyle st)
@@ -1537,6 +1599,7 @@ namespace CapturaDeL
                 ["boxColor"] = TextBoxColor.HasValue ? Theme.ToHex(TextBoxColor.Value) : "", ["outline"] = TextOutline,
                 ["magZoom"] = MagnifierZoom, ["magShape"] = MagnifierShape.ToString(), ["magDetached"] = MagnifierDetached,
                 ["counterArrows"] = CounterArrows, ["stamp"] = StampGlyph, ["stampSize"] = StampSizePt,
+                ["linkOpacity"] = CounterLinkOpacity, ["linkColor"] = CounterLinkColor.HasValue ? Theme.ToHex(CounterLinkColor.Value) : "",
             };
             return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(o));
         }
@@ -1572,6 +1635,8 @@ namespace CapturaDeL
             CounterArrows = B("counterArrows") ?? CounterArrows;
             if (S("stamp") != null && Stamps.All.Contains(S("stamp"))) StampGlyph = S("stamp");
             StampSizePt = N("stampSize") ?? StampSizePt;
+            CounterLinkOpacity = N("linkOpacity") ?? CounterLinkOpacity;
+            if (S("linkColor") != null) CounterLinkColor = S("linkColor") == "" ? (Color?)null : Theme.FromHexString(S("linkColor"));
         }
 
         // ---------- Imagen que se puede volver a editar ----------

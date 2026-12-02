@@ -214,6 +214,8 @@ namespace CapturaDeL
                 body.Children.Add(Space(10));
                 body.Children.Add(AddColorButton());
                 body.Children.Add(EyedropperButton());
+                // El código del color, para copiarlo.
+                body.Children.Add(EditorWindow.HexRow(targetBox ? a.BoxColor : a.Color, c => m.CopyHex(c)));
             }
             Sliders(a);
             if (a.CanScale && a.Tool != Tool.Magnifier)
@@ -288,6 +290,7 @@ namespace CapturaDeL
                 case Tool.Counter:
                     body.Children.Add(Space(10));
                     body.Children.Add(ToggleRow(m.CounterArrows, "steps", "Paso a paso", () => { m.SetCounterArrows(!m.CounterArrows); Rebuild(); }));
+                    if (m.CounterArrows) body.Children.Add(EditorWindow.CounterLinkOptionsFor(m, Rebuild, InnerWidth));
                     break;
                 case Tool.Polygon:
                     body.Children.Add(PaletteSlider("polygon", "Lados", 3, 12, m.PolygonSides, v => { EnsureSelected(); m.SetPolygonSides(Math.Round(v)); }, true));
