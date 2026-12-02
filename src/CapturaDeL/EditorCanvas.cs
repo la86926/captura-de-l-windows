@@ -43,13 +43,17 @@ namespace CapturaDeL
 
         // Arrastres
         Annotation draft;
-        string drag;            // "draw","move","resize:xx","start","end","control","rotate","crop:xx","pan"
+        string drag;            // "draw","move","resize:xx","start","end","control","v:i","src","font","counter","rotate","crop:xx","pan"
         Point downScreen, downImg, lastImg;
         Annotation orig;
+        List<Annotation> moveOriginals;
         Rect origCrop;
         Vector origOffset;
         double rotateStartAngle;
         bool moved;
+        bool cropWasFit;
+        /// <summary>Guías inteligentes que se ven mientras se mueve algo (en coordenadas de la imagen).</summary>
+        readonly List<(Point a, Point b)> guides = new List<(Point, Point)>();
 
         // Texto
         RichTextBox textBox;
@@ -85,6 +89,8 @@ namespace CapturaDeL
                 Redraw();
                 e.Handled = true;
             };
+            autoScroll = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            autoScroll.Tick += (s, e) => AutoScrollTick();
         }
 
         static readonly string[] ImageExts = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic" };
@@ -114,7 +120,7 @@ namespace CapturaDeL
             return null;
         }
 
-        /// <summary>Menú de una capa: el mismo en el lienzo (clic derecho) y en el panel de Capas.</summary>
+        /// <summary>Menú de una capa (panel de Capas): el mismo que el de la paleta del clic derecho.</summary>
         public ContextMenu LayerMenu(Annotation a, bool fromCanvas)
         {
             var menu = new ContextMenu();
@@ -124,12 +130,20 @@ namespace CapturaDeL
                 it.Click += (s, e) => { act(); SelectionChanged?.Invoke(); Redraw(); };
                 menu.Items.Add(it);
             }
-            if (fromCanvas) Item("Duplicar", () => { m.SelectedId = a.Id; m.Duplicate(); });
-            Item("Traer al frente", () => { m.SelectedId = a.Id; m.BringToFront(a.Id); });
-            Item("Enviar al fondo", () => { m.SelectedId = a.Id; m.SendToBack(a.Id); });
+            void Sel() { if (!m.IsSelected(a.Id)) m.SelectOnly(a.Id); }
+            if (fromCanvas) Item("Duplicar", () => { Sel(); m.Duplicate(); });
+            Item("Traer al frente", () => { Sel(); m.BringToFront(a.Id); });
+            Item("Enviar al fondo", () => { Sel(); m.SendToBack(a.Id); });
+            menu.Items.Add(new Separator());
+            Item("Copiar estilo", () => { Sel(); m.CopyStyle(); });
+            if (m.CopiedStyle != null) Item("Pegar estilo", () => { Sel(); m.PasteStyle(); });
+            menu.Items.Add(new Separator());
+            if (m.CanGroup && m.IsSelected(a.Id)) Item("Agrupar", () => m.GroupSelection());
+            if (a.GroupId != null) Item("Desagrupar", () => { Sel(); m.UngroupSelection(); });
+            Item(a.Locked ? "Desbloquear" : "Bloquear", () => m.ToggleLock(a.Id));
             menu.Items.Add(new Separator());
             if (!fromCanvas) Item(a.Hidden ? "Mostrar" : "Ocultar", () => m.ToggleHidden(a.Id));
-            Item("Eliminar", () => m.Delete(a.Id));
+            Item("Eliminar", () => { if (m.IsSelected(a.Id)) m.DeleteSelected(); else m.Delete(a.Id); });
             return menu;
         }
 
@@ -137,13 +151,20 @@ namespace CapturaDeL
 
         double DpiScale => Win.Scale(this);
 
+        /// <summary>Al recortar se deja aire alrededor, para poder jalar los tiradores hacia afuera y agregar espacio.</summary>
+        double Room => m.CropMode ? 1.45 : 1;
+
+        double FitZoom()
+        {
+            var L = m.Layout();
+            double aw = Math.Max(50, ActualWidth - 48), ah = Math.Max(50, ActualHeight - 48);
+            return Math.Min(Math.Min(aw / (L.Size.Width * Room), ah / (L.Size.Height * Room)), 1.0 / DpiScale);
+        }
+
         public void FitToWindow()
         {
             Fit = true;
-            var L = m.Layout();
-            double aw = Math.Max(50, ActualWidth - 48), ah = Math.Max(50, ActualHeight - 48);
-            double z = Math.Min(aw / L.Size.Width, ah / L.Size.Height);
-            Zoom = Math.Min(z, 1.0 / DpiScale);
+            Zoom = FitZoom();
             Center();
             Redraw();
             ViewChanged?.Invoke();
@@ -175,6 +196,18 @@ namespace CapturaDeL
         {
             var L = m.Layout();
             double w = L.Size.Width * Zoom, h = L.Size.Height * Zoom;
+            if (m.CropMode)
+            {
+                // Al recortar se puede desplazar hasta donde llegue el espacio agregado (y un poco más).
+                var d = m.CropDraft; var f = m.FullRect;
+                double ex = Math.Max(0, Math.Max(f.X - d.X, d.Right - f.Right)) * Zoom + ActualWidth * 0.35;
+                double ey = Math.Max(0, Math.Max(f.Y - d.Y, d.Bottom - f.Bottom)) * Zoom + ActualHeight * 0.35;
+                double cx = (ActualWidth - w) / 2, cy = (ActualHeight - h) / 2;
+                double mx = Math.Max(0, (w - ActualWidth) / 2 + 24) + ex, my = Math.Max(0, (h - ActualHeight) / 2 + 24) + ey;
+                offset.X = Math.Max(cx - mx, Math.Min(cx + mx, offset.X));
+                offset.Y = Math.Max(cy - my, Math.Min(cy + my, offset.Y));
+                return;
+            }
             if (w <= ActualWidth) offset.X = (ActualWidth - w) / 2;
             else offset.X = Math.Max(ActualWidth - w - 24, Math.Min(24, offset.X));
             if (h <= ActualHeight) offset.Y = (ActualHeight - h) / 2;
@@ -191,22 +224,27 @@ namespace CapturaDeL
         }
 
         Point ToScene(Point screen) => new Point((screen.X - offset.X) / Zoom, (screen.Y - offset.Y) / Zoom);
-        Point ToImage(Point screen) { var L = m.Layout(); var s = ToScene(screen); return new Point(s.X - L.Origin.X, s.Y - L.Origin.Y); }
-        Point ToScreen(Point img) { var L = m.Layout(); return new Point((img.X + L.Origin.X) * Zoom + offset.X, (img.Y + L.Origin.Y) * Zoom + offset.Y); }
+        public Point ToImage(Point screen) { var L = m.Layout(); var s = ToScene(screen); return new Point(s.X - L.Origin.X, s.Y - L.Origin.Y); }
+        public Point ToScreen(Point img) { var L = m.Layout(); return new Point((img.X + L.Origin.X) * Zoom + offset.X, (img.Y + L.Origin.Y) * Zoom + offset.Y); }
+        Rect ScreenRect(Rect r) => new Rect(ToScreen(r.TopLeft), ToScreen(r.BottomRight));
 
         // ---------- Dibujo ----------
 
         public void Redraw()
         {
             if (ActualWidth <= 0) return;
-            if (Fit && drag == null)
+            if (Fit && drag == null && !m.CropMode)
             {
-                var L = m.Layout();
-                double aw = Math.Max(50, ActualWidth - 48), ah = Math.Max(50, ActualHeight - 48);
-                Zoom = Math.Min(Math.Min(aw / L.Size.Width, ah / L.Size.Height), 1.0 / DpiScale);
+                Zoom = FitZoom();
+                Center();
+            }
+            else if (Fit && drag == null && m.CropMode && !cropWasFit)
+            {
+                Zoom = FitZoom();
                 Center();
             }
             else if (drag == null) ClampOffset();
+            cropWasFit = m.CropMode && Fit;
             var scene = EditorRender.Scene(m, draft, hiddenId, false);
             var tg = new TransformGroup();
             tg.Children.Add(new ScaleTransform(Zoom, Zoom));
@@ -232,6 +270,9 @@ namespace CapturaDeL
 
         static readonly Pen SelPen = new Pen(Theme.Accent, 1.2) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) };
         static readonly Pen HandlePen = new Pen(Theme.Accent, 1.5);
+        static readonly Brush GuideBrush = new SolidColorBrush(Color.FromRgb(255, 84, 153));
+
+        bool SingleSelection => m.SelectionIds.Count == 1;
 
         void DrawOverlay()
         {
@@ -239,40 +280,97 @@ namespace CapturaDeL
             if (m.CropMode)
             {
                 var r = m.CropDraft;
+                var sr = ScreenRect(r);
+                var img = ScreenRect(m.FullRect); img.Inflate(0.5, 0.5);
+                if (!img.Contains(sr))
+                {
+                    // Espacio que se agregará: en blanco, con un borde discontinuo.
+                    var extra = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(sr), new RectangleGeometry(Rect.Intersect(sr, img)));
+                    dc.DrawGeometry(Brushes.White, null, extra);
+                    dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(13, Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B)), null, extra);
+                    var inner = sr; inner.Inflate(-0.75, -0.75);
+                    dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(204, Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B)), 1.5) { DashStyle = new DashStyle(new double[] { 4, 2.7 }, 0) }, inner);
+                }
                 foreach (var p in BoxHandles(r).Values) DrawHandle(dc, ToScreen(p), true);
-                var a = ToScreen(r.TopLeft); var b = ToScreen(r.BottomRight);
-                Label(dc, $"{(int)r.Width} × {(int)r.Height}", new Point(a.X, Math.Max(4, a.Y - 26)));
+                Label(dc, $"{(int)r.Width} × {(int)r.Height}", new Point(sr.X, Math.Max(4, sr.Y - 26)));
+                return;
+            }
+            DrawGuides(dc);
+            var ids = m.SelectionIds;
+            if (ids.Count > 1)
+            {
+                // Varios elegidos: un marco por cada uno y otro alrededor de todos.
+                Rect? all = null;
+                foreach (var id in ids)
+                {
+                    var a = m.Annotations.FirstOrDefault(x => x.Id == id);
+                    if (a == null || a.Hidden) continue;
+                    var r = ScreenRect(SnapBox(a)); r.Inflate(3, 3);
+                    all = all.HasValue ? Rect.Union(all.Value, r) : r;
+                    dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(178, Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B)), 1) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) }, r);
+                    if (a.Locked) LockBadge(dc, r.TopRight);
+                }
+                if (all.HasValue) { var u = all.Value; u.Inflate(5, 5); dc.DrawRoundedRectangle(null, new Pen(Theme.Accent, 1.5), u, 6, 6); }
                 return;
             }
             var s = m.Selected;
-            if (s == null || editing != null) return;
-            var box = s.FrameBox;
-            if (s.Tool is Tool.Arrow or Tool.Line)
+            if (s == null || editing != null || s.Hidden) return;
+            if (s.Locked)
             {
-                DrawHandle(dc, ToScreen(s.Start), false);
-                DrawHandle(dc, ToScreen(s.End), false);
-                if (s.IsCurved) DrawHandle(dc, ToScreen(s.CurveMid), true, Theme.Hex(0xFF9F6E));
+                var r = ScreenRect(SnapBox(s)); r.Inflate(3, 3);
+                dc.DrawRectangle(null, new Pen(Theme.Brush(0x8E8E93), 1) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) }, r);
+                LockBadge(dc, r.TopRight);
+                return;
             }
-            else
+            var box = s.FrameBox;
+            if (!(s.Tool is Tool.Arrow or Tool.Line))
             {
                 var pts = new[] { box.TopLeft, box.TopRight, box.BottomRight, box.BottomLeft }.Select(p => ToScreen(s.ToWorld(p))).ToArray();
                 var g = new StreamGeometry();
                 using (var c = g.Open()) { c.BeginFigure(pts[0], false, true); c.PolyLineTo(pts.Skip(1).ToList(), true, false); }
                 dc.DrawGeometry(null, SelPen, g);
-                if (Resizable(s)) foreach (var p in BoxHandles(box).Values) DrawHandle(dc, ToScreen(s.ToWorld(p)), true);
             }
-            if (s.CanRotate && s.Tool != Tool.Line && s.Tool != Tool.Arrow)
+            foreach (var h in Handles(s))
             {
-                var knob = KnobScreen(s);
-                var top = ToScreen(s.ToWorld(new Point(box.X + box.Width / 2, box.Y)));
-                dc.DrawLine(new Pen(Theme.Accent, 1), top, knob);
-                dc.DrawEllipse(Brushes.White, HandlePen, knob, 7, 7);
-                dc.DrawEllipse(Theme.Accent, null, knob, 2.5, 2.5);
+                bool round = h.Key is "start" or "end" || h.Key.StartsWith("v:");
+                Color? fill = h.Key == "control" ? Theme.Hex(0xFF9F6E) : h.Key == "src" ? Theme.AccentColor : (Color?)null;
+                DrawHandle(dc, ToScreen(h.Value), !round && h.Key != "src", fill);
             }
-            if (drag == "rotate")
+            var k = Knob(s);
+            if (k.HasValue)
             {
-                var k = KnobScreen(s);
-                Label(dc, $"{Math.Round(NormalizeAngle(s.Rotation), 1)}°", new Point(k.X + 14, k.Y - 12));
+                var kb = ToScreen(k.Value.b); var kk = ToScreen(k.Value.k);
+                dc.DrawLine(new Pen(Theme.Accent, 1), kb, kk);
+                dc.DrawEllipse(Brushes.White, HandlePen, kk, 7, 7);
+                dc.DrawEllipse(Theme.Accent, null, kk, 2.5, 2.5);
+                if (drag == "rotate") Label(dc, $"{Math.Round(NormalizeAngle(s.Rotation), 1)}°", new Point(kk.X + 14, kk.Y - 12));
+            }
+        }
+
+        void DrawGuides(DrawingContext dc)
+        {
+            if (guides.Count == 0) return;
+            var pen = new Pen(GuideBrush, 1);
+            foreach (var (a, b) in guides)
+            {
+                var p = ToScreen(a); var q = ToScreen(b);
+                p = new Point(Math.Round(p.X) + 0.5, Math.Round(p.Y) + 0.5); q = new Point(Math.Round(q.X) + 0.5, Math.Round(q.Y) + 0.5);
+                dc.DrawLine(pen, p, q);
+                dc.DrawEllipse(GuideBrush, null, p, 2, 2);
+                dc.DrawEllipse(GuideBrush, null, q, 2, 2);
+            }
+        }
+
+        /// <summary>Candado pequeño en la esquina de un elemento bloqueado.</summary>
+        void LockBadge(DrawingContext dc, Point c)
+        {
+            dc.DrawEllipse(Brushes.White, new Pen(Theme.Brush(0x000000, 40), 1), c, 9, 9);
+            var ic = Icons.Geo("lockFill");
+            if (ic != null)
+            {
+                dc.PushTransform(new MatrixTransform(0.5, 0, 0, 0.5, c.X - 6, c.Y - 6));
+                dc.DrawGeometry(Theme.Brush(0x8E8E93), null, ic);
+                dc.Pop();
             }
         }
 
@@ -290,8 +388,6 @@ namespace CapturaDeL
             else dc.DrawEllipse(b, HandlePen, p, 5.5, 5.5);
         }
 
-        static bool Resizable(Annotation a) => a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Pixelate or Tool.Spotlight or Tool.Image;
-
         static Dictionary<string, Point> BoxHandles(Rect r) => new Dictionary<string, Point>
         {
             ["lt"] = r.TopLeft, ["rt"] = r.TopRight, ["lb"] = r.BottomLeft, ["rb"] = r.BottomRight,
@@ -299,16 +395,48 @@ namespace CapturaDeL
             ["l"] = new Point(r.X, r.Y + r.Height / 2), ["r"] = new Point(r.Right, r.Y + r.Height / 2),
         };
 
-        Point KnobScreen(Annotation s)
+        /// <summary>Tiradores del elemento (ya girados, en coordenadas de la imagen).</summary>
+        List<KeyValuePair<string, Point>> Handles(Annotation a)
         {
-            var box = s.FrameBox;
-            var top = s.ToWorld(new Point(box.X + box.Width / 2, box.Y));
-            var c = s.ToWorld(new Point(box.X + box.Width / 2, box.Y + box.Height / 2));
-            var dir = top - c;
-            if (dir.Length < 0.001) dir = new Vector(0, -1);
-            dir.Normalize();
-            var ts = ToScreen(top);
-            return ts + dir * 26;
+            var o = new List<KeyValuePair<string, Point>>();
+            void Add(string k, Point p) => o.Add(new KeyValuePair<string, Point>(k, a.ToWorld(p)));
+            switch (a.Tool)
+            {
+                case Tool.Arrow:
+                case Tool.Line:
+                    Add("start", a.Start); Add("end", a.End);
+                    if (a.IsCurved) Add("control", a.CurveMid);
+                    break;
+                case Tool.Text:
+                    { var b = a.Bounds(); Add("font", b.BottomRight); break; }
+                case Tool.Counter:
+                    { double r = EditorRender.CounterDiameter(a) / 2 * 0.7071; Add("counter", new Point(a.Start.X + r, a.Start.Y + r)); break; }
+                case Tool.Pencil:
+                case Tool.Highlighter:
+                    foreach (var kv in BoxHandles(a.PointsBounds)) Add("resize:" + kv.Key, kv.Value);
+                    break;
+                case Tool.Polygon:
+                case Tool.Star:
+                    { var v = a.PolygonVertices; for (int i = 0; i < v.Count; i++) Add("v:" + i, v[i]); break; }
+                case Tool.Magnifier:
+                    foreach (var kv in BoxHandles(a.Rect).Where(kv => kv.Key.Length == 2)) Add("resize:" + kv.Key, kv.Value);
+                    if (a.Control.HasValue) o.Add(new KeyValuePair<string, Point>("src", a.Control.Value));
+                    break;
+                default:
+                    foreach (var kv in BoxHandles(a.Rect)) Add("resize:" + kv.Key, kv.Value);
+                    break;
+            }
+            return o;
+        }
+
+        /// <summary>Perilla de giro: arriba del elemento, a 30 puntos.</summary>
+        (Point b, Point k)? Knob(Annotation a)
+        {
+            if (!a.CanRotate || a.Tool == Tool.Counter) return null;
+            var box = a.FrameBox;
+            var b = new Point(box.X + box.Width / 2, box.Y);
+            var k = new Point(box.X + box.Width / 2, box.Y - 30 / Zoom);
+            return (a.ToWorld(b), a.ToWorld(k));
         }
 
         static double NormalizeAngle(double a)
@@ -319,6 +447,57 @@ namespace CapturaDeL
             return a;
         }
 
+        // ---------- Guías inteligentes ----------
+
+        /// <summary>Caja visible de un elemento (sin el margen extra para tocarlo), ya girada.</summary>
+        Rect SnapBox(Annotation a)
+        {
+            Rect b = a.Tool switch
+            {
+                Tool.Arrow or Tool.Line => a.IsCurved ? a.Bounds() : a.Rect,
+                Tool.Pencil or Tool.Highlighter => a.PointsBounds,
+                Tool.Polygon or Tool.Star => a.PolygonBounds,
+                Tool.Text or Tool.Counter => a.Bounds(),
+                _ => a.Rect,
+            };
+            if (!a.IsRotated) return b;
+            var c0 = a.ToWorld(b.TopLeft); var r = new Rect(c0, c0);
+            r.Union(a.ToWorld(b.TopRight)); r.Union(a.ToWorld(b.BottomLeft)); r.Union(a.ToWorld(b.BottomRight));
+            return r;
+        }
+
+        /// <summary>Ajusta el desplazamiento para que bordes o centros coincidan con otros elementos o con la captura
+        /// (Ctrl al arrastrar: sin guías).</summary>
+        Vector Snapped(List<Annotation> originals, double dx, double dy)
+        {
+            guides.Clear();
+            if (originals.Count == 0 || (Keyboard.Modifiers & ModifierKeys.Control) != 0 || !Settings.Current.SmartGuides) return new Vector(dx, dy);
+            var moving = new HashSet<Guid>(originals.Select(a => a.Id));
+            var baseBox = SnapBox(originals[0]);
+            foreach (var o in originals.Skip(1)) baseBox.Union(SnapBox(o));
+            double thr = 7 / Zoom;
+            var targets = new List<Rect> { m.FullRect };
+            foreach (var a in m.Annotations) if (!moving.Contains(a.Id) && !a.Hidden) targets.Add(SnapBox(a));
+            (double d, double v, Rect r)? Best(double[] own, IEnumerable<(double, Rect)> cand)
+            {
+                (double d, double v, Rect r)? o = null;
+                foreach (var x in own)
+                    foreach (var (v, r) in cand)
+                        if (Math.Abs(v - x) <= thr && Math.Abs(v - x) < Math.Abs(o?.d ?? double.MaxValue)) o = (v - x, v, r);
+                return o;
+            }
+            var B = baseBox; B.Offset(dx, dy);
+            var xs = targets.SelectMany(r => new[] { (r.Left, r), (r.X + r.Width / 2, r), (r.Right, r) }).ToList();
+            var ys = targets.SelectMany(r => new[] { (r.Top, r), (r.Y + r.Height / 2, r), (r.Bottom, r) }).ToList();
+            var bx = Best(new[] { B.Left, B.X + B.Width / 2, B.Right }, xs);
+            var by = Best(new[] { B.Top, B.Y + B.Height / 2, B.Bottom }, ys);
+            double fx = dx + (bx?.d ?? 0), fy = dy + (by?.d ?? 0);
+            B = baseBox; B.Offset(fx, fy);
+            if (bx.HasValue) { var r = bx.Value.r; guides.Add((new Point(bx.Value.v, Math.Min(B.Top, r.Top)), new Point(bx.Value.v, Math.Max(B.Bottom, r.Bottom)))); }
+            if (by.HasValue) { var r = by.Value.r; guides.Add((new Point(Math.Min(B.Left, r.Left), by.Value.v), new Point(Math.Max(B.Right, r.Right), by.Value.v))); }
+            return new Vector(fx, fy);
+        }
+
         // ---------- Ratón ----------
 
         string HandleAtScreen(Point p)
@@ -327,34 +506,25 @@ namespace CapturaDeL
             if (m.CropMode)
             {
                 foreach (var kv in BoxHandles(m.CropDraft)) if ((ToScreen(kv.Value) - p).Length <= tol) return "crop:" + kv.Key;
-                var a = ToScreen(m.CropDraft.TopLeft); var b = ToScreen(m.CropDraft.BottomRight);
-                if (new Rect(a, b).Contains(p)) return "crop:move";
-                return null;
+                if (ScreenRect(m.CropDraft).Contains(p)) return "crop:move";
+                return "crop:new";
             }
             var s = m.Selected;
-            if (s == null) return null;
-            if (s.CanRotate && s.Tool != Tool.Line && s.Tool != Tool.Arrow && (KnobScreen(s) - p).Length <= tol + 2) return "rotate";
-            if (s.Tool is Tool.Arrow or Tool.Line)
-            {
-                if ((ToScreen(s.Start) - p).Length <= tol) return "start";
-                if ((ToScreen(s.End) - p).Length <= tol) return "end";
-                if (s.IsCurved && (ToScreen(s.CurveMid) - p).Length <= tol) return "control";
-                return null;
-            }
-            if (Resizable(s))
-                foreach (var kv in BoxHandles(s.FrameBox))
-                    if ((ToScreen(s.ToWorld(kv.Value)) - p).Length <= tol) return "resize:" + kv.Key;
+            if (s == null || s.Locked || s.Hidden || !SingleSelection) return null;
+            var k = Knob(s);
+            if (k.HasValue && (ToScreen(k.Value.k) - p).Length <= tol + 2) return "rotate";
+            foreach (var h in Handles(s)) if ((ToScreen(h.Value) - p).Length <= tol) return h.Key;
             return null;
         }
 
-        Annotation HitTest(Point img, bool generous)
+        Annotation HitTest(Point img, bool includeLocked = false)
         {
             double tol = 6 / Zoom;
             for (int i = m.Annotations.Count - 1; i >= 0; i--)
             {
                 var a = m.Annotations[i];
-                if (a.Hidden) continue;
-                if (a.Hits(img, tol, generous || a.Tool is Tool.Text or Tool.Counter or Tool.FilledRect or Tool.Image or Tool.Pixelate)) return a;
+                if (a.Hidden || (a.Locked && !includeLocked)) continue;
+                if (a.Hits(img, tol, true)) return a;
             }
             return null;
         }
@@ -365,6 +535,12 @@ namespace CapturaDeL
             if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
             {
                 SetRealZoom(RealZoom * (e.Delta > 0 ? 1.12 : 1 / 1.12), p);
+            }
+            else if (m.CropMode)
+            {
+                // Al recortar: la rueda desplaza el lienzo y, si se está jalando un tirador, este sigue al puntero.
+                bool sh = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                PanCrop(sh ? e.Delta * 0.5 : 0, sh ? 0 : e.Delta * 0.5);
             }
             else if (!Fit)
             {
@@ -383,24 +559,22 @@ namespace CapturaDeL
             downImg = ToImage(p);
             lastImg = downImg;
             moved = false;
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             if (e.ChangedButton == MouseButton.Middle || (e.ChangedButton == MouseButton.Left && Keyboard.IsKeyDown(Key.Space)))
             {
                 drag = "pan"; origOffset = offset; CaptureMouse(); return;
             }
             if (e.ChangedButton == MouseButton.Right)
             {
-                // Clic derecho sobre un objeto: menú con Duplicar, Traer al frente, Enviar al fondo y Eliminar.
-                if (m.CropMode || editing != null) return;
+                // Clic derecho sobre un elemento: paleta con colores, opciones y acciones.
+                if (m.CropMode) return;
+                if (editing != null) { CommitText(); }
                 var hitR = HitTest(downImg, true);
                 if (hitR == null) return;
-                m.SelectedId = hitR.Id;
-                SyncOptionsFrom(hitR);
+                if (!m.IsSelected(hitR.Id)) m.SelectOnly(hitR.Id); else m.SetSelection(hitR.Id, m.SelectionIds);
                 SelectionChanged?.Invoke();
                 Redraw();
-                var menu = LayerMenu(hitR, true);
-                menu.PlacementTarget = this;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-                menu.IsOpen = true;
+                ShowPalette(hitR, true, PointToScreen(p));
                 e.Handled = true;
                 return;
             }
@@ -410,18 +584,18 @@ namespace CapturaDeL
             if (m.CropMode)
             {
                 var h = HandleAtScreen(p);
-                if (h != null) { drag = h; origCrop = m.CropDraft; m.FrozenExtent = m.CanvasExtent; CaptureMouse(); }
+                drag = h; origCrop = m.CropDraft; m.FrozenExtent = m.CanvasExtent; CaptureMouse();
                 return;
             }
 
             // Doble clic en un texto: editarlo.
             if (e.ClickCount == 2)
             {
-                var hitText = HitTest(downImg, true);
+                var hitText = HitTest(downImg);
                 if (hitText != null && hitText.Tool == Tool.Text) { BeginTextEdit(hitText, false); return; }
             }
 
-            var handle = HandleAtScreen(p);
+            var handle = ctrl ? null : HandleAtScreen(p);
             if (handle != null)
             {
                 var s = m.Selected;
@@ -438,14 +612,17 @@ namespace CapturaDeL
                 return;
             }
 
-            var hit = HitTest(downImg, m.Tool == Tool.Select);
-            bool takeHit = hit != null && (m.Tool == Tool.Select || hit.Id == m.SelectedId || (hit.Tool == m.Tool && m.Tool != Tool.Pencil && m.Tool != Tool.Highlighter && m.Tool != Tool.Counter));
-            if (takeHit)
+            // Un clic dentro de un elemento lo elige con cualquier herramienta.
+            var hit = HitTest(downImg);
+            if (hit != null)
             {
-                m.SelectedId = hit.Id;
-                SyncOptionsFrom(hit);
+                if (ctrl) { m.ToggleInSelection(hit.Id); SelectionChanged?.Invoke(); Redraw(); return; }
+                if (m.IsSelected(hit.Id)) m.SetSelection(hit.Id, m.SelectionIds);   // sigue la selección de varios
+                else m.SelectOnly(hit.Id);                                           // con su grupo
                 m.PushUndo();
-                orig = hit.Clone();
+                if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) { m.DiscardUndo(); m.DuplicateSelected(0); }
+                var ids = new HashSet<Guid>(m.SelectionIds);
+                moveOriginals = m.Annotations.Where(a => ids.Contains(a.Id) && !a.Locked).Select(a => a.Clone()).ToList();
                 drag = "move";
                 m.FrozenExtent = m.CanvasExtent;
                 CaptureMouse();
@@ -453,6 +630,7 @@ namespace CapturaDeL
                 Redraw();
                 return;
             }
+            if (ctrl) return;      // Ctrl + clic en un lugar vacío no cambia la selección
 
             if (m.Tool == Tool.Select)
             {
@@ -466,6 +644,7 @@ namespace CapturaDeL
             {
                 var a = m.NewAnnotation(Tool.Text, downImg);
                 a.Start = new Point(downImg.X, downImg.Y - a.FontSize * 0.6);
+                m.ApplyTemplate(a);
                 m.Add(a);
                 BeginTextEdit(a, true);
                 return;
@@ -474,7 +653,7 @@ namespace CapturaDeL
             {
                 var a = m.NewAnnotation(Tool.Counter, downImg);
                 m.Add(a);
-                m.SelectedId = a.Id;
+                m.Select(a.Id);
                 SelectionChanged?.Invoke();
                 Redraw();
                 return;
@@ -494,13 +673,15 @@ namespace CapturaDeL
                 Cursor = h switch
                 {
                     "rotate" => Cursors.Hand,
-                    "start" or "end" or "control" => Cursors.SizeAll,
+                    "start" or "end" or "control" or "src" or "font" or "counter" => Cursors.SizeAll,
                     "resize:l" or "resize:r" or "crop:l" or "crop:r" => Cursors.SizeWE,
                     "resize:t" or "resize:b" or "crop:t" or "crop:b" => Cursors.SizeNS,
                     "resize:lt" or "resize:rb" or "crop:lt" or "crop:rb" => Cursors.SizeNWSE,
                     "resize:rt" or "resize:lb" or "crop:rt" or "crop:lb" => Cursors.SizeNESW,
                     "crop:move" => Cursors.SizeAll,
-                    _ => !InEditArea(p) ? Cursors.Arrow : m.Tool == Tool.Select ? (HitTest(ToImage(p), true) != null ? Cursors.SizeAll : Cursors.Arrow) : (m.Tool == Tool.Text ? Cursors.IBeam : Cursors.Cross),
+                    "crop:new" => Cursors.Cross,
+                    _ when h != null && h.StartsWith("v:") => Cursors.Cross,
+                    _ => !InEditArea(p) ? Cursors.Arrow : (HitTest(ToImage(p)) != null ? Cursors.SizeAll : m.Tool == Tool.Select ? Cursors.Arrow : (m.Tool == Tool.Text ? Cursors.IBeam : Cursors.Cross)),
                 };
                 return;
             }
@@ -520,25 +701,61 @@ namespace CapturaDeL
                     break;
                 case "move":
                     {
-                        var s = m.Selected; if (s == null) break;
-                        var d = img - lastImg;
-                        s.Move(d.X, d.Y);
+                        if (moveOriginals == null || moveOriginals.Count == 0) break;
+                        var d = Snapped(moveOriginals, img.X - downImg.X, img.Y - downImg.Y);
+                        foreach (var o in moveOriginals)
+                        {
+                            int i = m.Annotations.FindIndex(x => x.Id == o.Id);
+                            if (i < 0) continue;
+                            var c = o.Clone();
+                            c.Move(d.X, d.Y);
+                            m.Annotations[i] = c;
+                        }
                         break;
                     }
                 case "start":
                 case "end":
                     {
                         var s = m.Selected; if (s == null) break;
-                        var other = drag == "start" ? s.End : s.Start;
-                        var q = shift ? Snap45(other, img) : img;
+                        var local = orig.ToLocal(img);
+                        var other = drag == "start" ? orig.End : orig.Start;
+                        var q = shift ? Snap45(other, local) : local;
                         if (drag == "start") s.Start = q; else s.End = q;
+                        if (orig.IsCurved && orig.Control.HasValue)
+                        {
+                            // Mantiene la curva al mover un extremo.
+                            var oldMid = new Point((orig.Start.X + orig.End.X) / 2, (orig.Start.Y + orig.End.Y) / 2);
+                            var newMid = new Point((s.Start.X + s.End.X) / 2, (s.Start.Y + s.End.Y) / 2);
+                            s.Control = orig.Control.Value + (newMid - oldMid);
+                        }
+                        KeepAnchor(s, drag == "start" ? orig.End : orig.Start);
                         break;
                     }
                 case "control":
                     {
                         var s = m.Selected; if (s == null) break;
+                        var local = orig.ToLocal(img);
                         // El tirador está en el punto medio de la curva: control = 2·medio − (inicio+fin)/2
-                        s.Control = new Point(2 * img.X - (s.Start.X + s.End.X) / 2, 2 * img.Y - (s.Start.Y + s.End.Y) / 2);
+                        s.Control = new Point(2 * local.X - (s.Start.X + s.End.X) / 2, 2 * local.Y - (s.Start.Y + s.End.Y) / 2);
+                        break;
+                    }
+                case "src":
+                    { var s = m.Selected; if (s != null) s.Control = img; break; }
+                case "font":
+                    {
+                        var s = m.Selected; if (s == null) break;
+                        var local = orig.ToLocal(img);
+                        double h0 = Math.Max(1, orig.Bounds().Height);
+                        double nh = Math.Max(6, local.Y - orig.Start.Y);
+                        s.FontSize = Math.Min(300 * m.Scale, Math.Max(6, orig.FontSize * nh / h0));
+                        KeepAnchor(s, orig.Start);
+                        break;
+                    }
+                case "counter":
+                    {
+                        var s = m.Selected; if (s == null) break;
+                        double r = (img - orig.Start).Length;
+                        s.Width = Math.Min(60 * m.Scale, Math.Max(1, (2 * r - 30) / 5));
                         break;
                     }
                 case "rotate":
@@ -552,12 +769,62 @@ namespace CapturaDeL
                         break;
                     }
                 default:
-                    if (drag.StartsWith("resize:")) ResizeSelected(drag.Substring(7), img, shift);
-                    else if (drag.StartsWith("crop:")) ResizeCrop(drag.Substring(5), img, shift);
+                    if (drag.StartsWith("v:")) MoveVertex(int.Parse(drag.Substring(2)), img);
+                    else if (drag.StartsWith("resize:")) ResizeSelected(drag.Substring(7), img, shift);
+                    else if (drag.StartsWith("crop:"))
+                    {
+                        lastCropScreen = p;
+                        ResizeCrop(drag.Substring(5), img, shift);
+                        if (!autoScroll.IsEnabled) autoScroll.Start();
+                    }
                     break;
             }
             lastImg = img;
             m.Notify();
+        }
+
+        /// <summary>Con el elemento girado, el punto que no se toca queda en su lugar.</summary>
+        void KeepAnchor(Annotation s, Point localAnchor)
+        {
+            if (!orig.IsRotated) return;
+            var before = orig.ToWorld(localAnchor);
+            var after = s.ToWorld(localAnchor);
+            s.Move(before.X - after.X, before.Y - after.Y);
+        }
+
+        void MoveVertex(int i, Point img)
+        {
+            var s = m.Selected;
+            if (s == null || orig == null) return;
+            var v = orig.PolygonVertices;
+            if (i < 0 || i >= v.Count) return;
+            var local = orig.ToLocal(img);
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            {
+                // Ctrl + jalar un vértice: toda la figura se agranda o achica (sin deformarse).
+                var b = orig.PolygonBounds; var c = new Point(b.X + b.Width / 2, b.Y + b.Height / 2);
+                double f = Math.Max(0.02, (local - c).Length / Math.Max(1, (v[i] - c).Length));
+                var n = orig.Clone();
+                if (n.Points.Count < 3) n.Points = new List<Point>(v);
+                n.ScaleBy(f, c);
+                s.Start = n.Start; s.End = n.End; s.Points = n.Points;
+            }
+            else
+            {
+                var nv = new List<Point>(v) { [i] = local };
+                s.Points = nv;
+            }
+            KeepAnchorPolygon(s);
+        }
+
+        void KeepAnchorPolygon(Annotation s)
+        {
+            if (!orig.IsRotated) return;
+            // El centro de giro cambia con los vértices: se compensa para que la figura no salte.
+            var ob = orig.PolygonBounds; var oc = new Point(ob.X + ob.Width / 2, ob.Y + ob.Height / 2);
+            var before = orig.ToWorld(oc);
+            var after = s.ToWorld(oc);
+            s.Move(before.X - after.X, before.Y - after.Y);
         }
 
         protected override void OnMouseUp(MouseButtonEventArgs e)
@@ -566,28 +833,69 @@ namespace CapturaDeL
             ReleaseMouseCapture();
             string d = drag;
             drag = null;
+            autoScroll.Stop();
+            lastCropScreen = null;
+            guides.Clear();
             m.FrozenExtent = null;
             if (d == "draw" && draft != null)
             {
                 var a = draft;
                 draft = null;
                 bool isStroke = a.Tool == Tool.Pencil || a.Tool == Tool.Highlighter;
-                bool tiny = isStroke ? (a.Points.Count < 2 && !moved) : (a.End - a.Start).Length < 3;
+                if (a.IsPolygonal) a.Points = a.PolygonVertices;      // desde ahora, sus vértices se pueden jalar
+                if (a.Tool == Tool.Magnifier)
+                {
+                    bool small = (a.End - a.Start).Length < 12 / Zoom;
+                    if (small)
+                    {
+                        // Un clic con la Lupa: se amplía justo donde se hizo clic y la lupa queda al lado, lista para moverla.
+                        double side = 160 * m.Scale;
+                        var c = a.Start;
+                        if (m.MagnifierDetached)
+                        {
+                            var full = m.FullRect;
+                            var lc = new Point(c.X + side * 0.95, c.Y - side * 0.95);
+                            if (lc.X + side / 2 > full.Right) lc.X = c.X - side * 0.95;
+                            if (lc.Y - side / 2 < full.Top) lc.Y = c.Y + side * 0.95;
+                            a.Start = new Point(lc.X - side / 2, lc.Y - side / 2);
+                            a.Control = c;
+                        }
+                        else a.Start = new Point(c.X - side / 2, c.Y - side / 2);
+                        a.End = new Point(a.Start.X + side, a.Start.Y + side);
+                    }
+                    else if (m.MagnifierDetached)
+                    {
+                        var r = a.Rect;
+                        a.Control = new Point(r.X - r.Width * 0.8, r.Bottom + r.Height * 0.5);
+                    }
+                }
+                bool tiny = isStroke ? (a.Points.Count < 2 && !moved) : (a.Rect.Width <= 3 && a.Rect.Height <= 3);
                 if (!tiny)
                 {
                     bool invert = Settings.Current.InvertArrow ^ ((Keyboard.Modifiers & ModifierKeys.Alt) != 0);
                     if (a.Tool == Tool.Arrow && invert) { var t = a.Start; a.Start = a.End; a.End = t; }
                     if (a.Tool == Tool.Arrow && a.ArrowStyle == ArrowStyle.Curved) a.Control = Annotation.DefaultControl(a.Start, a.End);
-                    if (a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Pixelate or Tool.Spotlight)
+                    if (a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Pixelate or Tool.Spotlight or Tool.Magnifier)
                     {
                         var r = a.Rect; a.Start = r.TopLeft; a.End = r.BottomRight;
                     }
+                    m.ApplyTemplate(a);                    // favorito elegido: sale con su ángulo y su forma
                     m.Add(a);
-                    m.SelectedId = a.Id;
+                    m.Select(a.Id);
                     SelectionChanged?.Invoke();
+                    // Solo al crearlo: paleta a la derecha para cambiarle el color al instante.
+                    if (a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Arrow or Tool.Magnifier)
+                    {
+                        var id = a.Id;
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            var x = m.Annotations.FirstOrDefault(q => q.Id == id);
+                            if (x != null) ShowPalette(x, false, null);
+                        }), System.Windows.Threading.DispatcherPriority.Background);
+                    }
                 }
             }
-            else if ((d == "move" || d.StartsWith("resize") || d == "rotate" || d == "start" || d == "end" || d == "control") && !moved)
+            else if ((d == "move" || d.StartsWith("resize") || d.StartsWith("v:") || d is "rotate" or "start" or "end" or "control" or "src" or "font" or "counter") && !moved)
             {
                 // Solo un clic: se descarta el punto de deshacer vacío.
                 m.DiscardUndo();
@@ -595,8 +903,9 @@ namespace CapturaDeL
             if (d.StartsWith("resize"))
             {
                 var s = m.Selected;
-                if (s != null) { var r = s.Rect; s.Start = r.TopLeft; s.End = r.BottomRight; }
+                if (s != null && !(s.Tool is Tool.Pencil or Tool.Highlighter)) { var r = s.Rect; s.Start = r.TopLeft; s.End = r.BottomRight; }
             }
+            if (d.StartsWith("resize") || d.StartsWith("v:") || d is "font" or "counter") m.ResyncSelection();   // el «Tamaño» sigue a la figura
             m.Notify();
             ViewChanged?.Invoke();
         }
@@ -641,13 +950,27 @@ namespace CapturaDeL
             var s = m.Selected;
             if (s == null || orig == null) return;
             var local = orig.ToLocal(img);
-            var r = orig.Rect;
+            bool isStroke = orig.Tool is Tool.Pencil or Tool.Highlighter;
+            var r = isStroke ? orig.PointsBounds : orig.Rect;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && h.Length == 2 && !isStroke)
+            {
+                // Ctrl + jalar una esquina: crece o se achica desde el centro, sin cambiar sus proporciones.
+                var c = new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+                var k = BoxHandles(r)[h];
+                double f = Math.Max(0.02, (local - c).Length / Math.Max(1, (k - c).Length));
+                var n = orig.Clone();
+                n.ScaleBy(f, c);
+                s.Start = n.Start; s.End = n.End; s.Points = n.Points; s.Control = n.Control;
+                return;
+            }
             double l = r.Left, t = r.Top, rr = r.Right, b = r.Bottom;
             if (h.Contains('l')) l = local.X;
             if (h.Contains('r')) rr = local.X;
             if (h.Contains('t')) t = local.Y;
             if (h.Contains('b')) b = local.Y;
-            if (shift && h.Length == 2 && r.Height > 0)
+            bool keep = (shift || orig.Tool == Tool.Image && !shift) && h.Length == 2 && r.Height > 0;
+            if (orig.Tool == Tool.Image) keep = !shift && h.Length == 2 && r.Height > 0;
+            if (keep)
             {
                 double ratio = r.Width / r.Height;
                 double w = Math.Abs(rr - l), hh = Math.Abs(b - t);
@@ -655,57 +978,127 @@ namespace CapturaDeL
                 if (h.Contains('l')) l = rr - w * Math.Sign(rr - l == 0 ? 1 : rr - l); else rr = l + w * Math.Sign(rr - l == 0 ? 1 : rr - l);
                 if (h.Contains('t')) t = b - hh * Math.Sign(b - t == 0 ? 1 : b - t); else b = t + hh * Math.Sign(b - t == 0 ? 1 : b - t);
             }
-            s.Start = new Point(l, t);
-            s.End = new Point(rr, b);
+            if (isStroke)
+            {
+                var nb = new Rect(new Point(l, t), new Point(rr, b));
+                double sx = r.Width > 1 ? nb.Width / r.Width : 1, sy = r.Height > 1 ? nb.Height / r.Height : 1;
+                s.Points = orig.Points.Select(q => new Point(nb.X + (q.X - r.X) * sx, nb.Y + (q.Y - r.Y) * sy)).ToList();
+                s.Start = s.Points.FirstOrDefault(); s.End = s.Points.LastOrDefault();
+            }
+            else
+            {
+                s.Start = new Point(l, t);
+                s.End = new Point(rr, b);
+            }
+            if (orig.IsRotated)
+            {
+                // El lado opuesto queda en su lugar aunque el elemento esté girado.
+                var anchorKey = new string(h.Select(ch => ch switch { 'l' => 'r', 'r' => 'l', 't' => 'b', 'b' => 't', _ => ch }).ToArray());
+                var anchor = BoxHandles(r).TryGetValue(anchorKey, out var ap) ? ap : new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+                var nr = isStroke ? s.PointsBounds : s.Rect;
+                var na = BoxHandles(nr).TryGetValue(anchorKey, out var np) ? np : new Point(nr.X + nr.Width / 2, nr.Y + nr.Height / 2);
+                var before = orig.ToWorld(anchor); var after = s.ToWorld(na);
+                s.Move(before.X - after.X, before.Y - after.Y);
+            }
+        }
+
+        // ---------- Recorte (con espacio extra y desplazamiento automático) ----------
+
+        readonly System.Windows.Threading.DispatcherTimer autoScroll;
+        Point? lastCropScreen;
+
+        /// <summary>Hasta dónde se puede jalar el recorte: más allá de la captura se agrega espacio en blanco.</summary>
+        Rect CropLimit
+        {
+            get
+            {
+                var f = m.FullRect;
+                f.Inflate(Math.Max(f.Width * 3, 1500 * m.Scale), Math.Max(f.Height * 3, 1500 * m.Scale));
+                return f;
+            }
+        }
+
+        /// <summary>Mientras se jala un tirador cerca del borde de la ventana, el lienzo se desplaza solo.</summary>
+        void AutoScrollTick()
+        {
+            if (!m.CropMode || lastCropScreen == null || drag == null || !drag.StartsWith("crop:")) { autoScroll.Stop(); return; }
+            var v = lastCropScreen.Value;
+            const double edge = 36;
+            double Speed(double d) => d >= edge ? 0 : Math.Min(24, (edge - d) * 0.5 + 2);
+            double dx = Speed(v.X) - Speed(ActualWidth - v.X);
+            double dy = Speed(v.Y) - Speed(ActualHeight - v.Y);
+            if (dx == 0 && dy == 0) return;
+            PanCrop(dx, dy);
+        }
+
+        /// <summary>Desplaza el lienzo al recortar; si se está jalando, el tirador sigue al puntero.</summary>
+        void PanCrop(double dx, double dy)
+        {
+            var before = offset;
+            Fit = false;
+            offset += new Vector(dx, dy);
+            ClampOffset();
+            if (offset == before) return;
+            if (lastCropScreen.HasValue && drag != null && drag.StartsWith("crop:"))
+                ResizeCrop(drag.Substring(5), ToImage(lastCropScreen.Value), (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+            Redraw();
         }
 
         void ResizeCrop(string h, Point img, bool shift)
         {
+            var lim = CropLimit;
             var r = origCrop;
-            double W = m.Image.PixelWidth, H = m.Image.PixelHeight;
+            double x = Math.Max(lim.Left, Math.Min(lim.Right, img.X)), y = Math.Max(lim.Top, Math.Min(lim.Bottom, img.Y));
+            var ratio = ToolInfo.Value(m.CropRatio, new Size(m.Original.PixelWidth, m.Original.PixelHeight));
             if (h == "move")
             {
                 var d = img - downImg;
-                r.X = Math.Max(0, Math.Min(W - r.Width, origCrop.X + d.X));
-                r.Y = Math.Max(0, Math.Min(H - r.Height, origCrop.Y + d.Y));
+                r.X = Math.Max(lim.Left, Math.Min(lim.Right - r.Width, origCrop.X + d.X));
+                r.Y = Math.Max(lim.Top, Math.Min(lim.Bottom - r.Height, origCrop.Y + d.Y));
                 m.CropDraft = r;
                 return;
             }
+            if (h == "new")
+            {
+                double w0 = Math.Abs(x - downImg.X), h0 = Math.Abs(y - downImg.Y);
+                if (ratio.HasValue) { if (w0 / Math.Max(h0, 1) > ratio.Value) w0 = h0 * ratio.Value; else h0 = w0 / ratio.Value; }
+                double nx = x >= downImg.X ? downImg.X : downImg.X - w0, ny = y >= downImg.Y ? downImg.Y : downImg.Y - h0;
+                if (w0 > 2 && h0 > 2) m.CropDraft = Rect.Intersect(new Rect(nx, ny, w0, h0), lim);
+                return;
+            }
             double l = r.Left, t = r.Top, rr = r.Right, b = r.Bottom;
-            double x = Math.Max(0, Math.Min(W, img.X)), y = Math.Max(0, Math.Min(H, img.Y));
             if (h.Contains('l')) l = Math.Min(x, rr - 4);
             if (h.Contains('r')) rr = Math.Max(x, l + 4);
             if (h.Contains('t')) t = Math.Min(y, b - 4);
             if (h.Contains('b')) b = Math.Max(y, t + 4);
-            var ratio = ToolInfo.Value(m.CropRatio, new Size(m.Original.PixelWidth, m.Original.PixelHeight));
-            if (ratio.HasValue)
+            if (ratio.HasValue || (shift && h.Length == 2))
             {
+                double q = ratio ?? (origCrop.Width / Math.Max(1, origCrop.Height));
                 double w = rr - l, hh = b - t;
-                if (h == "t" || h == "b") w = hh * ratio.Value; else hh = w / ratio.Value;
+                if (h == "t" || h == "b") w = hh * q; else hh = w / q;
                 if (h.Contains('l')) l = rr - w; else rr = l + w;
                 if (h.Contains('t')) t = b - hh; else b = t + hh;
             }
-            m.CropDraft = Rect.Intersect(new Rect(new Point(l, t), new Point(rr, b)), new Rect(0, 0, W, H));
+            m.CropDraft = Rect.Intersect(new Rect(new Point(l, t), new Point(rr, b)), lim);
         }
 
-        public void SyncOptionsFrom(Annotation a)
+        public void SyncOptionsFrom(Annotation a) => m.ResyncSelection();
+
+        public void Nudge(double dx, double dy) => m.MoveSelected(dx, dy);
+
+        // ---------- Paleta del clic derecho ----------
+
+        /// <summary>Paleta flotante y movible: a la derecha del elemento (o donde se hizo clic).</summary>
+        public void ShowPalette(Annotation a, bool actions, Point? screenPoint)
         {
-            if (ToolInfo.UsesColor(a.Tool)) m.Color = a.Color;
-            if (ToolInfo.UsesWidth(a.Tool)) m.WidthPt = Math.Round(a.Width / m.Scale, 1);
-            if (a.Tool == Tool.Text) { m.FontSizePt = Math.Round(a.FontSize / m.Scale); m.TextStyle = a.TextStyle; }
-            if (a.Tool == Tool.Arrow) m.ArrowStyle = a.ArrowStyle;
-            if (a.Tool == Tool.Pixelate) { m.BlurMode = a.BlurMode; m.BlurIntensity = a.Intensity; }
-            if (a.Tool == Tool.Spotlight) { m.SpotShape = a.SpotShape; m.SpotIntensity = a.Intensity; m.SpotRadius = Math.Round(a.Radius / m.Scale); }
+            var b = ScreenRect(SnapBox(a));
+            var tl = PointToScreen(b.TopLeft); var br = PointToScreen(b.BottomRight);
+            var anchor = new Rect(tl, br);
+            if (screenPoint.HasValue && actions) anchor = new Rect(screenPoint.Value, new Size(1, 1));
+            QuickPalette.Show(Window.GetWindow(this), m, this, a.Id, actions, anchor);
         }
 
-        public void Nudge(double dx, double dy)
-        {
-            var s = m.Selected;
-            if (s == null) return;
-            m.PushUndo();
-            s.Move(dx, dy);
-            m.Notify();
-        }
+        public void RaiseSelectionChanged() { SelectionChanged?.Invoke(); Redraw(); }
 
         // ---------- Texto ----------
 
@@ -722,18 +1115,18 @@ namespace CapturaDeL
                 AcceptsTab = false,
                 Padding = new Thickness(0),
                 FontFamily = EditorRender.FamilyFor(a.TextStyle),
-                FontWeight = FontWeights.Bold,
+                FontWeight = EditorRender.StrongWeight(a.TextStyle),
                 Foreground = new SolidColorBrush(EditorRender.TextColor(a)),
-                CaretBrush = new SolidColorBrush(a.TextStyle == TextStyle.Outlined ? a.Color : EditorRender.TextColor(a)),
+                CaretBrush = new SolidColorBrush(a.Color),
                 MinWidth = 40,
             };
             tb.Document.PagePadding = new Thickness(0);
             tb.Document.LineHeight = double.NaN;
             LoadDocument(tb.Document, a);
             if (ToolInfo.HasBox(a.TextStyle))
-                tb.Background = new SolidColorBrush(a.Color);
+                tb.Background = new SolidColorBrush(EditorRender.BoxFill(a));
             if (a.TextStyle == TextStyle.Outlined)
-                tb.Effect = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = 3, Color = a.Color, Opacity = 1 };
+                tb.Effect = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = Math.Max(3, a.FontSize * Zoom * 0.12), Color = a.BoxColor ?? Colors.White, Opacity = 1 };
             tb.PreviewKeyDown += (s, e) =>
             {
                 if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { e.Handled = true; CommitText(); }
@@ -910,7 +1303,7 @@ namespace CapturaDeL
                     if (t == "\n") continue;
                     var span = new TextSpan { Start = start, Length = t.Length };
                     bool any = false;
-                    if (run.FontWeight != FontWeights.Bold) { span.Bold = false; any = true; }
+                    if (run.FontWeight.ToOpenTypeWeight() < 550) { span.Bold = false; any = true; }
                     if (run.FontStyle == FontStyles.Italic) { span.Italic = true; any = true; }
                     var deco = run.TextDecorations;
                     if (deco != null && deco.Any(d => d.Location == TextDecorationLocation.Underline)) { span.Underline = true; any = true; }
@@ -934,7 +1327,7 @@ namespace CapturaDeL
             {
                 a.Text = text;
                 a.Spans = spans.Where(s => s.Start < text.Length).ToList();
-                m.SelectedId = a.Id;
+                m.Select(a.Id);
             }
             m.Notify();
             SelectionChanged?.Invoke();

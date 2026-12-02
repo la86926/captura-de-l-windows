@@ -22,6 +22,8 @@ namespace CapturaDeL
         Stitcher stitcher;
         DispatcherTimer timer, autoTimer;
         bool busy, auto;
+        int autoDir = 1;          // 1: hacia abajo, -1: hacia arriba
+        Button downBtn, upBtn;
         DateTime startedAt;
         Window bar, frame;
         TextBlock pxLabel;
@@ -127,11 +129,15 @@ namespace CapturaDeL
             pxLabel = UI.Text("0 px", 12.5, FontWeights.SemiBold, Theme.TextSoft);
             pxLabel.MinWidth = 64;
             sp.Children.Add(pxLabel);
-            var autoLabel = UI.Text("Auto", 12.5);
-            autoLabel.Margin = new Thickness(8, 0, 6, 0);
-            sp.Children.Add(autoLabel);
-            autoSwitch = UI.Switch(false, on => { auto = on; wheelCarry = 0; });
-            sp.Children.Add(autoSwitch);
+            // Automático hacia abajo (↓) o hacia arriba (↑); otro clic lo detiene.
+            downBtn = UI.Btn("↓", () => SetAuto(1));
+            downBtn.Margin = new Thickness(8, 0, 0, 0);
+            UI.Tip(downBtn, "Desplazar hacia abajo solo", true);
+            sp.Children.Add(downBtn);
+            upBtn = UI.Btn("↑", () => SetAuto(-1));
+            upBtn.Margin = new Thickness(4, 0, 0, 0);
+            UI.Tip(upBtn, "Desplazar hacia arriba solo", true);
+            sp.Children.Add(upBtn);
             var cancel = UI.Btn("Cancelar", Cancel);
             cancel.Margin = new Thickness(12, 0, 0, 0);
             sp.Children.Add(cancel);
@@ -197,6 +203,16 @@ namespace CapturaDeL
             });
         }
 
+        void SetAuto(int dir)
+        {
+            if (auto && autoDir == dir) auto = false; else { auto = true; autoDir = dir; }
+            wheelCarry = 0;
+            if (downBtn != null) downBtn.Background = auto && autoDir > 0 ? Theme.AccentSoft : null;
+            if (upBtn != null) upBtn.Background = auto && autoDir < 0 ? Theme.AccentSoft : null;
+            if (downBtn != null && !(auto && autoDir > 0)) downBtn.ClearValue(Control.BackgroundProperty);
+            if (upBtn != null && !(auto && autoDir < 0)) upBtn.ClearValue(Control.BackgroundProperty);
+        }
+
         /// <summary>Desplazamiento automático suave y lento donde está el puntero (nunca lo mueve).
         /// Si sacas el puntero del área (por ejemplo hacia «Listo»), se pausa.</summary>
         void AutoScroll()
@@ -206,7 +222,7 @@ namespace CapturaDeL
             if (wheelCarry < 6) return;
             int step = wheelCarry;
             wheelCarry = 0;
-            Native.Wheel(-step);
+            Native.Wheel(autoDir > 0 ? -step : step);
         }
 
         public void Finish()

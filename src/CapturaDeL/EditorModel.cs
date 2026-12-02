@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 
 namespace CapturaDeL
 {
-    public enum Tool { Select, Rect, FilledRect, Ellipse, Line, Arrow, Text, Pixelate, Spotlight, Counter, Pencil, Highlighter, Image }
+    public enum Tool { Select, Rect, FilledRect, Ellipse, Polygon, Star, Line, Arrow, Text, Pixelate, Spotlight, Magnifier, Counter, Pencil, Highlighter, Image }
     public enum ArrowStyle { Standard, Fancy, Curved, Double }
     public enum TextStyle { Standard, Rounded, Outlined, Mono, Box, MonoBox, RoundedBox }
     public enum BlurMode { Pixelate, Secure, Smooth, Blackout }
@@ -20,26 +20,29 @@ namespace CapturaDeL
 
     public static class ToolInfo
     {
-        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Rect, Tool.FilledRect, Tool.Ellipse, Tool.Line, Tool.Arrow, Tool.Text, Tool.Pixelate, Tool.Spotlight, Tool.Counter, Tool.Pencil, Tool.Highlighter };
+        /// <summary>Herramientas de la barra (igual que en Mac). El rectángulo relleno se elige con «Relleno».</summary>
+        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Rect, Tool.Ellipse, Tool.Polygon, Tool.Star, Tool.Line, Tool.Arrow, Tool.Text, Tool.Pixelate, Tool.Spotlight, Tool.Magnifier, Tool.Counter, Tool.Pencil, Tool.Highlighter };
 
         public static string Title(Tool t) => t switch
         {
-            Tool.Select => "Seleccionar", Tool.Rect => "Rectángulo", Tool.FilledRect => "Rectángulo relleno",
-            Tool.Ellipse => "Elipse", Tool.Line => "Línea", Tool.Arrow => "Flecha", Tool.Text => "Texto",
-            Tool.Pixelate => "Ocultar", Tool.Spotlight => "Foco", Tool.Counter => "Números", Tool.Pencil => "Lápiz",
+            Tool.Select => "Mover", Tool.Rect => "Rectángulo", Tool.FilledRect => "Rectángulo",
+            Tool.Ellipse => "Elipse", Tool.Polygon => "Polígono", Tool.Star => "Estrella", Tool.Line => "Línea", Tool.Arrow => "Flecha", Tool.Text => "Texto",
+            Tool.Pixelate => "Ocultar", Tool.Spotlight => "Foco", Tool.Magnifier => "Lupa", Tool.Counter => "Números", Tool.Pencil => "Dibujar",
             Tool.Highlighter => "Resaltador", Tool.Image => "Imagen", _ => t.ToString(),
         };
 
         public static string Icon(Tool t) => t switch
         {
             Tool.Select => "select", Tool.Rect => "rect", Tool.FilledRect => "filledRect", Tool.Ellipse => "ellipse",
+            Tool.Polygon => "polygon", Tool.Star => "star7", Tool.Magnifier => "magnifier",
             Tool.Line => "line", Tool.Arrow => "arrow", Tool.Text => "text", Tool.Pixelate => "pixelate",
             Tool.Spotlight => "spotlight", Tool.Counter => "counter", Tool.Pencil => "pencil", Tool.Highlighter => "highlighter",
             _ => "image",
         };
 
-        public static bool UsesWidth(Tool t) => t is Tool.Rect or Tool.Ellipse or Tool.Line or Tool.Arrow or Tool.Pencil or Tool.Highlighter or Tool.Counter;
+        public static bool UsesWidth(Tool t) => t is Tool.Rect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Arrow or Tool.Pencil or Tool.Highlighter or Tool.Counter or Tool.Magnifier;
         public static bool UsesColor(Tool t) => !(t is Tool.Select or Tool.Pixelate or Tool.Spotlight or Tool.Image);
+        public static bool CanFill(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star;
 
         public static string Title(ArrowStyle s) => s switch { ArrowStyle.Fancy => "Elegante", ArrowStyle.Curved => "Curva", ArrowStyle.Double => "Doble", _ => "Normal" };
         public static string Icon(ArrowStyle s) => s switch { ArrowStyle.Fancy => "arrowFancy", ArrowStyle.Curved => "arrowCurved", ArrowStyle.Double => "arrowDouble", _ => "arrowStd" };
@@ -49,6 +52,10 @@ namespace CapturaDeL
             TextStyle.Box => "Caja", TextStyle.MonoBox => "Caja mono", TextStyle.RoundedBox => "Caja redondeada", _ => "Normal",
         };
         public static bool HasBox(TextStyle s) => s is TextStyle.Box or TextStyle.MonoBox or TextStyle.RoundedBox;
+        /// <summary>Estilos con un color «de fondo» propio: las cajas y el contorno.</summary>
+        public static bool HasBackdrop(TextStyle s) => HasBox(s) || s == TextStyle.Outlined;
+        /// <summary>Redondeo por defecto de la caja (0 = rectas, 1 = cápsula).</summary>
+        public static double DefaultBoxRound(TextStyle s) => s switch { TextStyle.MonoBox => 0, TextStyle.RoundedBox => 1, _ => 0.4 };
         public static string Title(BlurMode m) => m switch { BlurMode.Secure => "Desenfoque seguro", BlurMode.Smooth => "Desenfoque suave", BlurMode.Blackout => "Tapar en negro", _ => "Pixelar" };
         public static string Icon(BlurMode m) => m switch { BlurMode.Secure => "blurSecure", BlurMode.Smooth => "blurSmooth", BlurMode.Blackout => "blackout", _ => "pixelate" };
         public static string Title(SpotShape s) => s switch { SpotShape.Rect => "Rectángulo", SpotShape.Ellipse => "Elipse", _ => "Rectángulo redondeado" };
@@ -147,6 +154,15 @@ namespace CapturaDeL
         public BitmapSource Image;
         public double Rotation;       // grados, positivo = sentido horario
         public bool Hidden;
+        public int Sides = 5;         // polígono: lados; estrella: puntas
+        public double StarRatio = 0.5;
+        public bool Filled;           // elipse, polígono y estrella con relleno
+        public double? BoxRound;      // texto con caja: redondeo (0 rectas … 1 cápsula)
+        public Color? BoxColor;       // texto: color de la caja o del contorno
+        public double? OutlineSize;   // texto con contorno: grosor (fracción del tamaño de letra)
+        public double Zoom = 2.5;     // lupa: aumento
+        public Guid? GroupId;         // elementos agrupados se eligen y mueven juntos
+        public bool Locked;           // bloqueado: no se mueve ni se elige con un clic
 
         public Annotation Clone()
         {
@@ -169,15 +185,17 @@ namespace CapturaDeL
         }
 
         public bool IsCurved => Tool == Tool.Arrow && ArrowStyle == ArrowStyle.Curved;
-        public bool CanRotate => !(Tool is Tool.Pixelate or Tool.Spotlight or Tool.Select);
+        public bool CanRotate => !(Tool is Tool.Pixelate or Tool.Spotlight or Tool.Magnifier or Tool.Select);
         public bool IsRotated => CanRotate && Math.Abs(Rotation) > 0.001;
+        public bool IsPolygonal => Tool == Tool.Polygon || Tool == Tool.Star;
+        /// <summary>Figuras con «Tamaño» (deslizador y Ctrl al jalar un vértice o una esquina).</summary>
+        public bool CanScale => Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Magnifier;
 
         public static Point DefaultControl(Point a, Point b)
         {
             var m = new Point((a.X + b.X) / 2, (a.Y + b.Y) / 2);
-            double dx = b.X - a.X, dy = b.Y - a.Y, len = Math.Sqrt(dx * dx + dy * dy);
-            if (len < 1) return m;
-            return new Point(m.X - dy / len * len * 0.25, m.Y + dx / len * len * 0.25);
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            return new Point(m.X - dy * 0.25, m.Y + dx * 0.25);
         }
 
         public Point CurveMid
@@ -201,6 +219,74 @@ namespace CapturaDeL
             return l;
         }
 
+        // ---------- Polígonos y estrellas ----------
+
+        /// <summary>Vértices: regulares al crearlos; luego, los que el usuario movió.</summary>
+        public List<Point> PolygonVertices => Points.Count >= 3 ? Points : RegularVertices(Rect, Sides, Tool == Tool.Star ? StarRatio : (double?)null);
+
+        public Rect PolygonBounds
+        {
+            get
+            {
+                var v = PolygonVertices;
+                if (v.Count == 0) return Rect;
+                var r = new Rect(v[0], v[0]);
+                foreach (var q in v) r.Union(q);
+                return r;
+            }
+        }
+
+        /// <summary>Polígono regular (o estrella) dentro del cuadrado mayor que cabe en r.</summary>
+        public static List<Point> RegularVertices(Rect r, int sides, double? star)
+        {
+            int n = Math.Max(3, Math.Min(24, sides));
+            var c = new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+            double R = Math.Min(r.Width, r.Height) / 2;
+            var o = new List<Point>();
+            if (star.HasValue)
+            {
+                for (int i = 0; i < 2 * n; i++)
+                {
+                    double ang = -Math.PI / 2 + i * Math.PI / n;
+                    double rr = i % 2 == 0 ? R : R * Math.Max(0.1, Math.Min(0.95, star.Value));
+                    o.Add(new Point(c.X + rr * Math.Cos(ang), c.Y + rr * Math.Sin(ang)));
+                }
+            }
+            else
+            {
+                // Un vértice arriba si los lados son impares; un lado abajo (apoyado) si son pares.
+                double off = -Math.PI / 2 + (n % 2 == 0 ? Math.PI / n : 0);
+                for (int i = 0; i < n; i++)
+                {
+                    double ang = off + i * 2 * Math.PI / n;
+                    o.Add(new Point(c.X + R * Math.Cos(ang), c.Y + R * Math.Sin(ang)));
+                }
+            }
+            return o;
+        }
+
+        public void MakeRegular()
+        {
+            var v = PolygonVertices;
+            if (v.Count == 0) return;
+            var c = new Point(v.Average(p => p.X), v.Average(p => p.Y));
+            double R = v.Max(p => (p - c).Length);
+            Points = RegularVertices(new Rect(c.X - R, c.Y - R, 2 * R, 2 * R), Sides, Tool == Tool.Star ? StarRatio : (double?)null);
+        }
+
+        /// <summary>Largo de la punta de la flecha (Normal y Elegante se ven del mismo tamaño).</summary>
+        public double ArrowHeadLength
+        {
+            get
+            {
+                double len = (End - Start).Length;
+                bool fancy = ArrowStyle == ArrowStyle.Fancy;
+                double share = ArrowStyle == ArrowStyle.Double ? 0.28 : (fancy ? 0.41 : 0.36);
+                double perWidth = fancy ? 25 : 22;
+                return Math.Max(1, Math.Min(len * share, Math.Max(16, Width * perWidth)));
+            }
+        }
+
         /// <summary>Caja sin girar.</summary>
         public Rect FrameBox
         {
@@ -209,6 +295,7 @@ namespace CapturaDeL
                 switch (Tool)
                 {
                     case Tool.Pencil: case Tool.Highlighter: return PointsBounds;
+                    case Tool.Polygon: case Tool.Star: return PolygonBounds;
                     case Tool.Text: case Tool.Counter: return Bounds();
                     case Tool.Arrow when IsCurved: return Bounds();
                     default: return Rect;
@@ -258,7 +345,11 @@ namespace CapturaDeL
                         r.Inflate(Width * 2, Width * 2);
                         return r;
                     }
+                case Tool.Polygon:
+                case Tool.Star:
+                    { var r = PolygonBounds; r.Inflate(Width, Width); return r; }
                 case Tool.Arrow:
+                    { var r = Rect; double pad = Math.Max(Width * 2, ArrowHeadLength * 0.55); r.Inflate(pad, pad); return r; }
                 case Tool.Line:
                     { var r = Rect; r.Inflate(Width * 2, Width * 2); return r; }
                 default: return Rect;
@@ -273,6 +364,16 @@ namespace CapturaDeL
             return (p - new Point(a.X + t * dx, a.Y + t * dy)).Length;
         }
 
+        static bool InPolygon(Point p, List<Point> v)
+        {
+            bool inside = false;
+            for (int i = 0, j = v.Count - 1; i < v.Count; j = i++)
+            {
+                if (((v[i].Y > p.Y) != (v[j].Y > p.Y)) && (p.X < (v[j].X - v[i].X) * (p.Y - v[i].Y) / (v[j].Y - v[i].Y + 1e-12) + v[i].X)) inside = !inside;
+            }
+            return inside;
+        }
+
         public bool Hits(Point world, double tol, bool generous)
         {
             var p = ToLocal(world);
@@ -285,8 +386,16 @@ namespace CapturaDeL
                         return false;
                     }
                 case Tool.Arrow:
+                    {
+                        // Cuerpo y punta (la punta es mucho más ancha que el cuerpo).
+                        double h = ArrowHeadLength;
+                        if (DistSeg(p, Start, End) <= Math.Max(Width, 4) / 2 + tol) return true;
+                        if ((p - End).Length <= h * 0.75 + tol) return true;
+                        if (ArrowStyle == ArrowStyle.Double && (p - Start).Length <= h * 0.75 + tol) return true;
+                        return false;
+                    }
                 case Tool.Line:
-                    return DistSeg(p, Start, End) <= Math.Max(Width, 4) / 2 + tol + (Tool == Tool.Arrow && ArrowStyle == ArrowStyle.Fancy ? Width * 2 : 0);
+                    return DistSeg(p, Start, End) <= Math.Max(Width, 4) / 2 + tol;
                 case Tool.Pencil:
                 case Tool.Highlighter:
                     {
@@ -295,12 +404,22 @@ namespace CapturaDeL
                         for (int i = 1; i < Points.Count; i++) if (DistSeg(p, Points[i - 1], Points[i]) <= w) return true;
                         return false;
                     }
+                case Tool.Polygon:
+                case Tool.Star:
+                    {
+                        var v = PolygonVertices;
+                        if (v.Count < 3) return false;
+                        if (InPolygon(p, v)) return true;          // también desde adentro, como los demás
+                        for (int i = 0; i < v.Count; i++) if (DistSeg(p, v[i], v[(i + 1) % v.Count]) <= Math.Max(Width, 4) / 2 + tol) return true;
+                        return false;
+                    }
                 case Tool.Rect:
                 case Tool.Ellipse:
                 case Tool.Spotlight:
                     {
+                        // Rectángulos y elipses se toman también desde adentro; el foco solo por su borde (salvo si ya está elegido).
                         var r = Rect;
-                        if (generous) { r.Inflate(tol, tol); return r.Contains(p); }
+                        if (generous || Tool != Tool.Spotlight) { r.Inflate(tol, tol); return r.Contains(p); }
                         double pad = Math.Max(Width, 4) / 2 + tol;
                         var outer = r; outer.Inflate(pad, pad);
                         var inner = r;
@@ -316,6 +435,9 @@ namespace CapturaDeL
         }
 
         public void Move(double dx, double dy) => TransformPoints(q => new Point(q.X + dx, q.Y + dy));
+
+        /// <summary>Agranda o achica la figura desde un punto (el centro), sin cambiar su forma.</summary>
+        public void ScaleBy(double f, Point c) => TransformPoints(q => new Point(c.X + (q.X - c.X) * f, c.Y + (q.Y - c.Y) * f));
 
         public void TransformPoints(Func<Point, Point> f)
         {
@@ -339,8 +461,159 @@ namespace CapturaDeL
         public double Scale { get; private set; }
         public int ImageVersion { get; private set; }
         public List<Annotation> Annotations = new List<Annotation>();
-        public Guid? SelectedId;
+
+        // ---------- Selección (uno o varios con Ctrl + clic) ----------
+
+        Guid? selectedId;
+        bool keepingExtras;
+        /// <summary>Elemento elegido (el principal). Cambiarlo deja de lado a los demás elegidos.</summary>
+        public Guid? SelectedId
+        {
+            get => selectedId;
+            set { selectedId = value; if (!keepingExtras) Extra.Clear(); }
+        }
+        public readonly HashSet<Guid> Extra = new HashSet<Guid>();
         public Annotation Selected => SelectedId.HasValue ? Annotations.FirstOrDefault(a => a.Id == SelectedId.Value) : null;
+
+        /// <summary>Todos los elegidos: el principal primero.</summary>
+        public List<Guid> SelectionIds
+        {
+            get
+            {
+                var o = new List<Guid>();
+                if (SelectedId.HasValue) o.Add(SelectedId.Value);
+                foreach (var a in Annotations) if (Extra.Contains(a.Id) && a.Id != SelectedId) o.Add(a.Id);
+                return o;
+            }
+        }
+
+        public bool IsSelected(Guid id) => id == SelectedId || Extra.Contains(id);
+
+        /// <summary>El elemento y los demás de su grupo.</summary>
+        public HashSet<Guid> GroupMembers(Guid id)
+        {
+            var g = Annotations.FirstOrDefault(a => a.Id == id)?.GroupId;
+            if (g == null) return new HashSet<Guid> { id };
+            return new HashSet<Guid>(Annotations.Where(a => a.GroupId == g).Select(a => a.Id));
+        }
+
+        /// <summary>Elige uno (con su grupo), dejando de lado los demás.</summary>
+        public void SelectOnly(Guid id) => SetSelection(id, GroupMembers(id));
+
+        public void SetSelection(Guid? primary, IEnumerable<Guid> extras)
+        {
+            keepingExtras = true;
+            Select(primary);
+            keepingExtras = false;
+            Extra.Clear();
+            foreach (var e in extras) if (e != primary) Extra.Add(e);
+        }
+
+        /// <summary>Ctrl + clic: suma o quita el elemento (y su grupo) de la selección.</summary>
+        public void ToggleInSelection(Guid id)
+        {
+            var members = GroupMembers(id);
+            var all = new HashSet<Guid>(SelectionIds);
+            if (all.Contains(id))
+            {
+                all.ExceptWith(members);
+                var primary = SelectionIds.Where(all.Contains).Cast<Guid?>().FirstOrDefault();
+                SetSelection(primary, all);
+            }
+            else
+            {
+                all.UnionWith(members);
+                SetSelection(SelectedId ?? id, all);
+            }
+            Changed?.Invoke(); OptionsChanged?.Invoke();
+        }
+
+        public void SelectAll()
+        {
+            var ids = Annotations.Where(a => !a.Hidden && !a.Locked).Select(a => a.Id).ToList();
+            if (ids.Count == 0) return;
+            SetSelection(ids.Last(), ids);
+            Changed?.Invoke(); OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Elige un elemento y pasa sus valores a las opciones de arriba.</summary>
+        public void Select(Guid? id)
+        {
+            SelectedId = id;
+            var a = Selected;
+            if (a == null) return;
+            if (ToolInfo.UsesColor(a.Tool)) Color = a.Color;
+            if (ToolInfo.UsesWidth(a.Tool)) WidthPt = Math.Round(a.Width / Scale, 1);
+            switch (a.Tool)
+            {
+                case Tool.Text:
+                    FontSizePt = Math.Round(a.FontSize / Scale); TextStyle = a.TextStyle;
+                    TextBoxRound = a.BoxRound ?? ToolInfo.DefaultBoxRound(a.TextStyle);
+                    TextBoxColor = a.BoxColor;
+                    TextOutline = a.OutlineSize ?? 0.085;
+                    break;
+                case Tool.Arrow: ArrowStyle = a.ArrowStyle; break;
+                case Tool.Pixelate: BlurMode = a.BlurMode; BlurIntensity = a.Intensity; break;
+                case Tool.Spotlight: SpotShape = a.SpotShape; SpotIntensity = a.Intensity; SpotRadius = Math.Round(a.Radius / Scale); break;
+                case Tool.Rect: case Tool.FilledRect: RectRadius = Math.Round(a.Radius / Scale); break;
+                case Tool.Polygon: PolygonSides = a.Sides; break;
+                case Tool.Star: StarPoints = a.Sides; StarRatio = a.StarRatio; break;
+                case Tool.Counter: CounterStyle = a.CounterStyle; break;
+                case Tool.Magnifier: MagnifierZoom = a.Zoom; MagnifierShape = a.SpotShape; MagnifierDetached = a.Control != null; break;
+            }
+        }
+
+        /// <summary>Vuelve a leer el elemento elegido (tras agrandarlo con el ratón) sin cambiar la selección.</summary>
+        public void ResyncSelection()
+        {
+            keepingExtras = true;
+            Select(SelectedId);
+            keepingExtras = false;
+            OptionsChanged?.Invoke();
+        }
+
+        IEnumerable<Annotation> SelectedAnnotations()
+        {
+            var ids = SelectionIds;
+            return Annotations.Where(a => ids.Contains(a.Id));
+        }
+
+        // ---------- Grupos y bloqueo ----------
+
+        public bool CanGroup => SelectionIds.Count >= 2;
+
+        public void GroupSelection()
+        {
+            var ids = new HashSet<Guid>(SelectionIds);
+            if (ids.Count < 2) return;
+            PushUndo();
+            var g = Guid.NewGuid();
+            foreach (var a in Annotations) if (ids.Contains(a.Id)) a.GroupId = g;
+            HUD.Toast("Agrupados", "group");
+            Notify(); OptionsChanged?.Invoke();
+        }
+
+        public void UngroupSelection()
+        {
+            var ids = new HashSet<Guid>(SelectionIds);
+            if (!Annotations.Any(a => ids.Contains(a.Id) && a.GroupId != null)) return;
+            PushUndo();
+            foreach (var a in Annotations) if (ids.Contains(a.Id)) a.GroupId = null;
+            HUD.Toast("Desagrupados", "ungroup");
+            Notify(); OptionsChanged?.Invoke();
+        }
+
+        public void ToggleLock(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null) return;
+            PushUndo();
+            a.Locked = !a.Locked;
+            if (a.Locked && IsSelected(id)) SetSelection(null, new Guid[0]);
+            Notify(); OptionsChanged?.Invoke();
+        }
+
+        // ---------- Herramienta ----------
 
         Tool tool = Tool.Arrow;
         public Tool Tool
@@ -349,15 +622,19 @@ namespace CapturaDeL
             set
             {
                 if (value != Tool.Select && value != tool) SelectedId = null;
-                tool = value;
-                if (value != Tool.Select && value != Tool.Image) LastDrawTool = value;
+                tool = value == Tool.FilledRect ? Tool.Rect : value;
+                if (FavoriteTemplate != null && FavoriteTemplate.Tool != tool && !(FavoriteTemplate.Tool == Tool.FilledRect && tool == Tool.Rect)) FavoriteTemplate = null;
+                if (tool != Tool.Select && tool != Tool.Image) LastDrawTool = tool;
                 OptionsChanged?.Invoke();
                 Changed?.Invoke();
             }
         }
         public Tool LastDrawTool = Tool.Arrow;
 
-        // Opciones (también se aplican a la anotación seleccionada)
+        /// <summary>Herramienta cuyas opciones se muestran arriba (la del elemento elegido, si hay).</summary>
+        public Tool OptionsTool => Selected?.Tool ?? Tool;
+
+        // Opciones (también se aplican a los elementos elegidos)
         public Color Color = Theme.Hex(0xFF2D2D);
         public double WidthPt = 3;
         public double FontSizePt = 24;
@@ -370,6 +647,16 @@ namespace CapturaDeL
         public double SpotIntensity = 0.55;
         public CounterStyle CounterStyle = CounterStyle.Numbers;
         public int CounterStart = 1;
+        public double RectRadius = 4;
+        public double PolygonSides = 5;
+        public double StarPoints = 5;
+        public double StarRatio = 0.5;
+        public double TextBoxRound = 0.4;
+        public Color? TextBoxColor;
+        public double TextOutline = 0.085;
+        public double MagnifierZoom = 2.5;
+        public SpotShape MagnifierShape = SpotShape.Ellipse;
+        public bool MagnifierDetached = true;
 
         // Fondo
         public BGKind BgKind = BGKind.None;
@@ -384,12 +671,19 @@ namespace CapturaDeL
         public double Corners = 10;
         public int Alignment = 4;
         public BGRatio BgRatio = BGRatio.Auto;
+        public double WallpaperBlur;        // 0 … 1
+        public double WallpaperZoom = 1;    // 1 … 3
+        public double WallpaperOffsetX;     // -1 … 1
+        public double WallpaperOffsetY;
         public bool HasBackground => BgKind != BGKind.None;
+
+        public void ResetWallpaperFrame() { WallpaperBlur = 0; WallpaperZoom = 1; WallpaperOffsetX = 0; WallpaperOffsetY = 0; NotifyOptions(); }
 
         // Recorte
         public bool CropMode;
         public Rect CropDraft;
         public CropRatio CropRatio = CropRatio.Free;
+        public Rect FullRect => new Rect(0, 0, Image.PixelWidth, Image.PixelHeight);
 
         // Caché
         public readonly Dictionary<string, BitmapSource> HideCache = new Dictionary<string, BitmapSource>();
@@ -421,6 +715,18 @@ namespace CapturaDeL
             undo.Push(new Snap { Ann = Annotations.Select(a => a.Clone()).ToList(), Img = Image, Scale = Scale });
             if (undo.Count > 80) { var arr = undo.ToArray(); undo.Clear(); for (int i = arr.Length - 2; i >= 0; i--) undo.Push(arr[i]); }
             redo.Clear();
+            lastCoalesce = null;
+        }
+
+        string lastCoalesce;
+        DateTime lastCoalesceAt;
+        /// <summary>Un solo punto de deshacer para un deslizador que se arrastra (mismo nombre, menos de un instante entre cambios).</summary>
+        public void PushUndoCoalesced(string key)
+        {
+            var now = DateTime.UtcNow;
+            if (lastCoalesce == key && (now - lastCoalesceAt).TotalMilliseconds < 700) { lastCoalesceAt = now; return; }
+            PushUndo();
+            lastCoalesce = key; lastCoalesceAt = now;
         }
 
         /// <summary>Quita el último punto de deshacer sin cambiar nada (un clic que no movió nada).</summary>
@@ -446,6 +752,8 @@ namespace CapturaDeL
             if (!ReferenceEquals(Image, s.Img)) { Image = s.Img; ImageVersion++; HideCache.Clear(); edgeColor = null; }
             Scale = s.Scale;
             if (SelectedId.HasValue && Selected == null) SelectedId = null;
+            Extra.RemoveWhere(id => !Annotations.Any(a => a.Id == id));
+            lastCoalesce = null;
             Changed?.Invoke();
             OptionsChanged?.Invoke();
         }
@@ -458,9 +766,13 @@ namespace CapturaDeL
             {
                 Tool = t, Start = p, End = p, Color = Color, Width = WidthPt * Scale,
                 FontSize = FontSizePt * Scale, TextStyle = TextStyle, ArrowStyle = ArrowStyle, BlurMode = BlurMode,
-                Intensity = t == Tool.Spotlight ? SpotIntensity : BlurIntensity, SpotShape = SpotShape, Radius = SpotRadius * Scale,
-                CounterStyle = CounterStyle,
+                Intensity = t == Tool.Spotlight ? SpotIntensity : BlurIntensity,
+                SpotShape = t == Tool.Magnifier ? MagnifierShape : SpotShape,
+                Radius = (t == Tool.Rect || t == Tool.FilledRect ? RectRadius : SpotRadius) * Scale,
+                CounterStyle = CounterStyle, Zoom = MagnifierZoom,
+                Sides = (int)Math.Round(t == Tool.Star ? StarPoints : PolygonSides), StarRatio = StarRatio,
             };
+            if (t == Tool.Text) { a.BoxRound = TextBoxRound; a.BoxColor = TextBoxColor; a.OutlineSize = TextOutline; }
             if (t == Tool.Pencil || t == Tool.Highlighter) a.Points.Add(p);
             if (t == Tool.Counter) a.Number = NextCounterNumber();
             return a;
@@ -493,24 +805,56 @@ namespace CapturaDeL
             PushUndo();
             Annotations.Remove(a);
             if (SelectedId == id) SelectedId = null;
+            Extra.Remove(id);
             if (a.Tool == Tool.Counter) RenumberCounters();
             Changed?.Invoke();
             OptionsChanged?.Invoke();
         }
 
-        public void Duplicate()
+        /// <summary>Elimina todos los elegidos.</summary>
+        public void DeleteSelected()
         {
-            var s = Selected;
-            if (s == null) return;
+            var ids = new HashSet<Guid>(SelectionIds);
+            if (ids.Count == 0) return;
             PushUndo();
-            var c = s.Clone();
-            c.Id = Guid.NewGuid();
-            c.Name = null;
-            c.Move(12 * Scale, 12 * Scale);
-            if (c.Tool == Tool.Counter) c.Number = NextCounterNumber();
-            Annotations.Add(c);
-            SelectedId = c.Id;
+            bool counters = Annotations.Any(a => ids.Contains(a.Id) && a.Tool == Tool.Counter);
+            Annotations.RemoveAll(a => ids.Contains(a.Id));
+            SelectedId = null;
+            if (counters) RenumberCounters();
             Changed?.Invoke();
+            OptionsChanged?.Invoke();
+        }
+
+        public void Duplicate() => DuplicateSelected(12 * Scale);
+
+        public void DuplicateSelected(double offset)
+        {
+            var ids = SelectionIds;
+            if (ids.Count == 0) return;
+            PushUndo();
+            var newIds = new List<Guid>();
+            var groups = new Dictionary<Guid, Guid>();      // los duplicados de un grupo forman un grupo nuevo
+            foreach (var id in ids)
+            {
+                var a = Annotations.FirstOrDefault(x => x.Id == id);
+                if (a == null) continue;
+                var c = a.Clone();
+                c.Id = Guid.NewGuid();
+                c.Name = null;
+                c.Locked = false;
+                if (a.GroupId.HasValue)
+                {
+                    if (!groups.TryGetValue(a.GroupId.Value, out var ng)) { ng = Guid.NewGuid(); groups[a.GroupId.Value] = ng; }
+                    c.GroupId = ng;
+                }
+                c.Move(offset, offset);
+                if (c.Tool == Tool.Counter) c.Number = NextCounterNumber();
+                Annotations.Add(c);
+                newIds.Add(c.Id);
+            }
+            SetSelection(newIds.FirstOrDefault(), newIds);
+            Changed?.Invoke();
+            OptionsChanged?.Invoke();
         }
 
         public void Reorder(Guid id, int newIndex)
@@ -525,27 +869,33 @@ namespace CapturaDeL
             Changed?.Invoke();
         }
 
-        /// <summary>Lleva la capa delante de todas (último lugar de la lista).</summary>
+        /// <summary>Lleva lo elegido delante de todo.</summary>
         public void BringToFront(Guid id)
         {
-            var a = Annotations.FirstOrDefault(x => x.Id == id);
-            if (a == null || Annotations.IndexOf(a) == Annotations.Count - 1) return;
+            var ids = IsSelected(id) ? new HashSet<Guid>(SelectionIds) : new HashSet<Guid> { id };
             PushUndo();
-            Annotations.Remove(a);
-            Annotations.Add(a);
-            if (a.Tool == Tool.Counter) RenumberCounters();
+            Annotations = Annotations.Where(a => !ids.Contains(a.Id)).Concat(Annotations.Where(a => ids.Contains(a.Id))).ToList();
+            RenumberCounters();
             Changed?.Invoke();
         }
 
-        /// <summary>Lleva la capa detrás de todas (primer lugar de la lista).</summary>
+        /// <summary>Lleva lo elegido detrás de todo.</summary>
         public void SendToBack(Guid id)
         {
-            var a = Annotations.FirstOrDefault(x => x.Id == id);
-            if (a == null || Annotations.IndexOf(a) == 0) return;
+            var ids = IsSelected(id) ? new HashSet<Guid>(SelectionIds) : new HashSet<Guid> { id };
             PushUndo();
-            Annotations.Remove(a);
-            Annotations.Insert(0, a);
-            if (a.Tool == Tool.Counter) RenumberCounters();
+            Annotations = Annotations.Where(a => ids.Contains(a.Id)).Concat(Annotations.Where(a => !ids.Contains(a.Id))).ToList();
+            RenumberCounters();
+            Changed?.Invoke();
+        }
+
+        /// <summary>Mueve los elegidos (flechas del teclado). Los bloqueados no se mueven.</summary>
+        public void MoveSelected(double dx, double dy)
+        {
+            var ids = new HashSet<Guid>(SelectionIds);
+            if (ids.Count == 0) return;
+            PushUndo();
+            foreach (var a in Annotations) if (ids.Contains(a.Id) && !a.Locked) a.Move(dx, dy);
             Changed?.Invoke();
         }
 
@@ -555,7 +905,7 @@ namespace CapturaDeL
             if (a == null) return;
             PushUndo();
             a.Hidden = !a.Hidden;
-            if (a.Hidden && SelectedId == id) SelectedId = null;
+            if (a.Hidden && IsSelected(id)) SelectedId = null;
             Changed?.Invoke();
             OptionsChanged?.Invoke();
         }
@@ -571,24 +921,31 @@ namespace CapturaDeL
         public string LayerName(Annotation a)
         {
             if (!string.IsNullOrEmpty(a.Name)) return a.Name;
-            if (a.Tool == Tool.Text && !string.IsNullOrWhiteSpace(a.Text)) return a.Text.Split('\n')[0];
-            if (a.Tool == Tool.Counter) return $"{ToolInfo.Title(a.Tool)} {ToolInfo.Label(a.CounterStyle, a.Number)}";
-            int n = Annotations.Where(x => x.Tool == a.Tool).ToList().IndexOf(a) + 1;
-            return $"{ToolInfo.Title(a.Tool)} {n}";
+            if (a.Tool == Tool.Text)
+            {
+                var t = (a.Text ?? "").Replace("\n", " ");
+                return string.IsNullOrWhiteSpace(t) ? "Texto" : $"Texto «{(t.Length > 22 ? t.Substring(0, 22) + "…" : t)}»";
+            }
+            if (a.Tool == Tool.Counter) return $"Número {ToolInfo.Label(a.CounterStyle, a.Number)}";
+            var same = Annotations.Where(x => x.Tool == a.Tool).ToList();
+            int n = same.IndexOf(a) + 1;
+            return same.Count > 1 ? $"{ToolInfo.Title(a.Tool)} {n}" : ToolInfo.Title(a.Tool);
         }
 
-        /// <summary>Aplica las opciones actuales a la anotación seleccionada.</summary>
-        public void ApplyToSelected(Action<Annotation> f)
+        // ---------- Opciones: se aplican a todos los elegidos ----------
+
+        /// <summary>Cambia los elegidos (un solo punto de deshacer si se repite seguido, como al arrastrar un deslizador).</summary>
+        public void ApplyToSelected(Action<Annotation> f, string undoKey = null)
         {
-            var s = Selected;
-            if (s == null) { NotifyOptions(); return; }
-            PushUndo();
-            f(s);
+            var list = SelectedAnnotations().ToList();
+            if (list.Count == 0) { NotifyOptions(); return; }
+            if (undoKey != null) PushUndoCoalesced(undoKey); else PushUndo();
+            foreach (var a in list) f(a);
             NotifyOptions();
         }
 
         public void SetColor(Color c) { Color = c; ApplyToSelected(a => { if (ToolInfo.UsesColor(a.Tool)) a.Color = c; }); }
-        public void SetWidth(double w) { WidthPt = w; ApplyToSelected(a => { if (ToolInfo.UsesWidth(a.Tool)) a.Width = w * Scale; }); }
+        public void SetWidth(double w) { WidthPt = w; ApplyToSelected(a => { if (ToolInfo.UsesWidth(a.Tool)) a.Width = w * Scale; }, "width"); }
         public void SetFontSize(double f) { FontSizePt = f; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.FontSize = f * Scale; }); }
         public void SetArrowStyle(ArrowStyle st)
         {
@@ -600,12 +957,44 @@ namespace CapturaDeL
                 if (st == ArrowStyle.Curved && a.Control == null) a.Control = Annotation.DefaultControl(a.Start, a.End);
             });
         }
-        public void SetTextStyle(TextStyle st) { TextStyle = st; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.TextStyle = st; }); }
+        public void SetTextStyle(TextStyle st)
+        {
+            TextStyle = st;
+            TextBoxRound = ToolInfo.DefaultBoxRound(st);
+            ApplyToSelected(a => { if (a.Tool == Tool.Text) { a.TextStyle = st; a.BoxRound = TextBoxRound; } });
+        }
+        public void SetTextBoxRound(double v) { TextBoxRound = v; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.BoxRound = v; }, "boxRound"); }
+        public void SetTextOutline(double v) { TextOutline = v; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.OutlineSize = v; }, "outline"); }
+        public void SetTextBoxColor(Color? c) { TextBoxColor = c; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.BoxColor = c; }); }
         public void SetBlurMode(BlurMode m) { BlurMode = m; ApplyToSelected(a => { if (a.Tool == Tool.Pixelate) a.BlurMode = m; }); }
-        public void SetBlurIntensity(double v) { BlurIntensity = v; var s = Selected; if (s != null && s.Tool == Tool.Pixelate) s.Intensity = v; NotifyOptions(); }
+        public void SetBlurIntensity(double v) { BlurIntensity = v; ApplyToSelected(a => { if (a.Tool == Tool.Pixelate) a.Intensity = v; }, "blur"); }
         public void SetSpotShape(SpotShape v) { SpotShape = v; ApplyToSelected(a => { if (a.Tool == Tool.Spotlight) a.SpotShape = v; }); }
-        public void SetSpotRadius(double v) { SpotRadius = v; var s = Selected; if (s != null && s.Tool == Tool.Spotlight) s.Radius = v * Scale; NotifyOptions(); }
-        public void SetSpotIntensity(double v) { SpotIntensity = v; var s = Selected; if (s != null && s.Tool == Tool.Spotlight) s.Intensity = v; NotifyOptions(); }
+        public void SetSpotRadius(double v) { SpotRadius = v; ApplyToSelected(a => { if (a.Tool == Tool.Spotlight) a.Radius = v * Scale; }, "spotRadius"); }
+        public void SetSpotIntensity(double v) { SpotIntensity = v; ApplyToSelected(a => { if (a.Tool == Tool.Spotlight) a.Intensity = v; }, "spotIntensity"); }
+        public void SetRectRadius(double v) { RectRadius = v; ApplyToSelected(a => { if (a.Tool is Tool.Rect or Tool.FilledRect) a.Radius = v * Scale; }, "rectRadius"); }
+        public void SetPolygonSides(double v)
+        {
+            PolygonSides = v;
+            ApplyToSelected(a => { if (a.Tool == Tool.Polygon && a.Sides != (int)Math.Round(v)) { a.Sides = (int)Math.Round(v); a.MakeRegular(); } }, "sides");
+        }
+        public void SetStarPoints(double v)
+        {
+            StarPoints = v;
+            ApplyToSelected(a => { if (a.Tool == Tool.Star && a.Sides != (int)Math.Round(v)) { a.Sides = (int)Math.Round(v); a.MakeRegular(); } }, "points");
+        }
+        public void SetStarRatio(double v) { StarRatio = v; ApplyToSelected(a => { if (a.Tool == Tool.Star) { a.StarRatio = v; a.MakeRegular(); } }, "starRatio"); }
+        public void SetMagnifierZoom(double v) { MagnifierZoom = v; ApplyToSelected(a => { if (a.Tool == Tool.Magnifier) a.Zoom = v; }, "zoom"); }
+        public void SetMagnifierShape(SpotShape v) { MagnifierShape = v; ApplyToSelected(a => { if (a.Tool == Tool.Magnifier) a.SpotShape = v; }); }
+        public void SetMagnifierDetached(bool on)
+        {
+            MagnifierDetached = on;
+            ApplyToSelected(a =>
+            {
+                if (a.Tool != Tool.Magnifier) return;
+                if (on) { if (a.Control == null) { var r = a.Rect; a.Control = new Point(r.X - r.Width * 0.8, r.Bottom + r.Height * 0.5); } }
+                else a.Control = null;
+            });
+        }
         public void SetCounterStyle(CounterStyle st)
         {
             CounterStyle = st;
@@ -617,6 +1006,300 @@ namespace CapturaDeL
             NotifyOptions();
         }
         public void SetCounterStart(int v) { CounterStart = Math.Max(0, Math.Min(9999, v)); RenumberCounters(); NotifyOptions(); }
+
+        public void SetRotation(double deg)
+        {
+            deg %= 360; if (deg > 180) deg -= 360; if (deg <= -180) deg += 360;
+            ApplyToSelected(a => { if (a.CanRotate) a.Rotation = deg; }, "rotation");
+        }
+
+        /// <summary>Relleno: rectángulo ↔ rectángulo relleno; elipse, polígono y estrella con o sin relleno.</summary>
+        public void ToggleFill(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null || !ToolInfo.CanFill(a.Tool)) return;
+            PushUndo();
+            if (a.Tool == Tool.Rect) a.Tool = Tool.FilledRect;
+            else if (a.Tool == Tool.FilledRect) a.Tool = Tool.Rect;
+            else a.Filled = !a.Filled;
+            NotifyOptions();
+        }
+
+        public bool IsFilled(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            return a != null && (a.Tool == Tool.FilledRect || a.Filled);
+        }
+
+        // ---------- Tamaño de las figuras ----------
+
+        /// <summary>Lado más largo (en puntos) de la figura elegida.</summary>
+        public double ShapeSize
+        {
+            get { var p = Selected; if (p == null || !p.CanScale) return 100; var b = p.FrameBox; return Math.Max(b.Width, b.Height) / Scale; }
+        }
+
+        public (double min, double max) ShapeSizeRange => (8, Math.Max(40, Math.Max(Image.PixelWidth, Image.PixelHeight) / Scale * 1.2));
+
+        public void SetShapeSize(double pt)
+        {
+            var p = Selected;
+            if (p == null || !p.CanScale) return;
+            var pb = p.FrameBox;
+            double cur = Math.Max(pb.Width, pb.Height);
+            if (cur < 0.5) return;
+            double f = pt * Scale / cur;
+            if (Math.Abs(f - 1) < 0.0005) return;
+            PushUndoCoalesced("size");
+            foreach (var a in SelectedAnnotations())
+            {
+                if (!a.CanScale || a.Locked) continue;
+                var b = a.FrameBox;
+                a.ScaleBy(f, new Point(b.X + b.Width / 2, b.Y + b.Height / 2));
+            }
+            Changed?.Invoke();
+        }
+
+        // ---------- Copiar y pegar estilo ----------
+
+        public Annotation CopiedStyle;
+
+        public void CopyStyle()
+        {
+            var a = Selected;
+            if (a == null) return;
+            CopiedStyle = a.Clone();
+            HUD.Toast("Estilo copiado", "paintbrush");
+            OptionsChanged?.Invoke();
+        }
+
+        public void PasteStyle()
+        {
+            if (CopiedStyle == null || SelectionIds.Count == 0) return;
+            PushUndo();
+            ApplyStyle(CopiedStyle, SelectionIds, false);
+            ResyncSelection();
+            HUD.Toast("Estilo pegado", "paintbrush");
+            NotifyOptions();
+        }
+
+        /// <summary>Copia el estilo de s: color y grosor siempre; lo propio de cada herramienta si coincide.
+        /// Con whole (favoritos guardados desde un elemento), también el ángulo y la forma.</summary>
+        public void ApplyStyle(Annotation s, IList<Guid> ids, bool whole)
+        {
+            foreach (var a in Annotations.Where(x => ids.Contains(x.Id)))
+            {
+                if (whole)
+                {
+                    if (a.CanRotate && s.CanRotate) a.Rotation = s.Rotation;
+                    if (a.IsPolygonal && s.IsPolygonal && a.Tool == s.Tool) a.Points = FitShape(s, a.PolygonBounds);
+                    if (a.Tool == Tool.Magnifier && s.Tool == Tool.Magnifier) a.Width = s.Width;
+                }
+                if (ToolInfo.UsesColor(a.Tool) && ToolInfo.UsesColor(s.Tool)) a.Color = s.Color;
+                if (ToolInfo.UsesWidth(a.Tool) && ToolInfo.UsesWidth(s.Tool)) a.Width = s.Width;
+                if (ToolInfo.CanFill(a.Tool) && ToolInfo.CanFill(s.Tool))
+                {
+                    bool sf = s.Tool == Tool.FilledRect || s.Filled;
+                    if (a.Tool is Tool.Rect or Tool.FilledRect) a.Tool = sf ? Tool.FilledRect : Tool.Rect; else a.Filled = sf;
+                }
+                bool sameKind = a.Tool == s.Tool || ((a.Tool is Tool.Rect or Tool.FilledRect) && (s.Tool is Tool.Rect or Tool.FilledRect));
+                if (!sameKind) continue;
+                switch (a.Tool)
+                {
+                    case Tool.Arrow: a.ArrowStyle = s.ArrowStyle; if (s.ArrowStyle == ArrowStyle.Curved && a.Control == null) a.Control = Annotation.DefaultControl(a.Start, a.End); break;
+                    case Tool.Text: a.TextStyle = s.TextStyle; a.FontSize = s.FontSize; a.BoxRound = s.BoxRound; a.BoxColor = s.BoxColor; a.OutlineSize = s.OutlineSize; break;
+                    case Tool.Rect: case Tool.FilledRect: a.Radius = s.Radius; break;
+                    case Tool.Spotlight: a.SpotShape = s.SpotShape; a.Radius = s.Radius; a.Intensity = s.Intensity; break;
+                    case Tool.Pixelate: a.BlurMode = s.BlurMode; a.Intensity = s.Intensity; break;
+                    case Tool.Magnifier: a.SpotShape = s.SpotShape; a.Zoom = s.Zoom; break;
+                    case Tool.Counter: a.CounterStyle = s.CounterStyle; break;
+                    case Tool.Polygon:
+                    case Tool.Star:
+                        if (!whole && (a.Sides != s.Sides || Math.Abs(a.StarRatio - s.StarRatio) > 0.001)) { a.Sides = s.Sides; a.StarRatio = s.StarRatio; a.MakeRegular(); }
+                        else { a.Sides = s.Sides; a.StarRatio = s.StarRatio; }
+                        break;
+                }
+            }
+        }
+
+        /// <summary>Los vértices de un polígono o estrella guardado, llevados a otra caja (mantiene su forma).</summary>
+        public static List<Point> FitShape(Annotation s, Rect r)
+        {
+            var v = s.PolygonVertices;
+            var b = s.PolygonBounds;
+            if (b.Width < 0.5 || b.Height < 0.5) return new List<Point>(v);
+            return v.Select(p => new Point(r.X + (p.X - b.X) / b.Width * r.Width, r.Y + (p.Y - b.Y) / b.Height * r.Height)).ToList();
+        }
+
+        // ---------- Favoritos ----------
+
+        /// <summary>Favorito elegido sin nada seleccionado: lo próximo que se dibuje con esa herramienta sale igual.</summary>
+        public Annotation FavoriteTemplate;
+
+        public List<FavoriteData> Favorites => Settings.Current.Favorites;
+
+        /// <summary>Guarda el elemento elegido tal cual (o el estilo de la herramienta activa) en Favoritos.</summary>
+        public void SaveFavorite()
+        {
+            var sel = Selected;
+            var t = sel?.Tool ?? Tool;
+            if (t == Tool.Select || t == Tool.Image) return;
+            var parts = new List<string> { ToolInfo.Title(t) };
+            if (t == Tool.Arrow) parts[0] = "Flecha " + ToolInfo.Title(ArrowStyle).ToLowerInvariant();
+            if (t == Tool.Text) parts[0] = "Texto " + ToolInfo.Title(TextStyle).ToLowerInvariant();
+            if (ToolInfo.UsesColor(t)) parts.Add(Theme.ColorName(Color));
+            if (ToolInfo.UsesWidth(t)) parts.Add($"{Math.Round(WidthPt)} pt");
+            if (t == Tool.Text) parts.Add($"{Math.Round(FontSizePt)} pt");
+            if (sel != null && Math.Abs(sel.Rotation) > 0.5) parts.Add($"{Math.Round(sel.Rotation)}°");
+            var f = new FavoriteData { Name = string.Join(" · ", parts), Tool = t.ToString(), Settings = StyleSettings() };
+            if (sel != null)
+            {
+                var c = sel.Clone();
+                c.Text = ""; c.Spans = new List<TextSpan>(); c.Name = null; c.GroupId = null; c.Locked = false; c.Hidden = false; c.Image = null;
+                f.Template = AnnotationData.From(c);
+            }
+            Favorites.Add(f);
+            Settings.Save();
+            HUD.Toast("Agregado a Favoritos", "heartFill");
+            OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Usa un favorito: con elementos elegidos, se los pone; si no, la herramienta queda lista con ese estilo.</summary>
+        public void ApplyFavorite(FavoriteData f)
+        {
+            var ids = SelectionIds;
+            if (ids.Count > 0) PushUndo();
+            ApplySettings(f.Settings);
+            var tpl = f.Template?.ToAnnotation();
+            Enum.TryParse(f.Tool, out Tool ft);
+            if (ids.Count == 0)
+            {
+                Tool = ft == Tool.FilledRect ? Tool.Rect : ft;
+                FavoriteTemplate = tpl;
+            }
+            else
+            {
+                ApplyStyle(tpl ?? NewAnnotation(ft, new Point()), ids, tpl != null);
+                ResyncSelection();
+            }
+            HUD.Toast(f.Name, "heartFill");
+            NotifyOptions();
+        }
+
+        public void DeleteFavorite(FavoriteData f) { Favorites.Remove(f); Settings.Save(); OptionsChanged?.Invoke(); }
+
+        public void RenameFavorite(FavoriteData f, string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            f.Name = name.Trim();
+            Settings.Save();
+            OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Lo recién dibujado toma todo lo del favorito elegido (ángulo, forma, relleno…).</summary>
+        public void ApplyTemplate(Annotation d)
+        {
+            var s = FavoriteTemplate;
+            if (s == null) return;
+            bool sameKind = d.Tool == s.Tool || ((d.Tool is Tool.Rect or Tool.FilledRect) && (s.Tool is Tool.Rect or Tool.FilledRect));
+            if (!sameKind) return;
+            if (d.Tool is Tool.Rect or Tool.FilledRect) d.Tool = s.Tool;
+            if (d.CanRotate) d.Rotation = s.Rotation;
+            d.Filled = s.Filled; d.Sides = s.Sides; d.StarRatio = s.StarRatio;
+            d.BoxRound = s.BoxRound; d.BoxColor = s.BoxColor; d.OutlineSize = s.OutlineSize; d.Zoom = s.Zoom;
+            if (d.IsPolygonal) d.Points = FitShape(s, d.Rect);
+            if (d.Tool == Tool.Magnifier && s.Control != null && d.Control == null) { var r = d.Rect; d.Control = new Point(r.X - r.Width * 0.8, r.Bottom + r.Height * 0.5); }
+        }
+
+        Dictionary<string, JsonElement> StyleSettings()
+        {
+            var o = new Dictionary<string, object>
+            {
+                ["color"] = Theme.ToHex(Color), ["width"] = WidthPt, ["font"] = FontSizePt, ["arrow"] = ArrowStyle.ToString(),
+                ["textStyle"] = TextStyle.ToString(), ["blur"] = BlurMode.ToString(), ["blurIntensity"] = BlurIntensity,
+                ["spotShape"] = SpotShape.ToString(), ["spotRadius"] = SpotRadius, ["spotIntensity"] = SpotIntensity,
+                ["counterStyle"] = CounterStyle.ToString(), ["rectRadius"] = RectRadius, ["polySides"] = PolygonSides,
+                ["starPoints"] = StarPoints, ["starRatio"] = StarRatio, ["boxRound"] = TextBoxRound,
+                ["boxColor"] = TextBoxColor.HasValue ? Theme.ToHex(TextBoxColor.Value) : "", ["outline"] = TextOutline,
+                ["magZoom"] = MagnifierZoom, ["magShape"] = MagnifierShape.ToString(), ["magDetached"] = MagnifierDetached,
+            };
+            return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(o));
+        }
+
+        /// <summary>Lee los ajustes de las herramientas (de «últimos ajustes» o de un favorito).</summary>
+        void ApplySettings(Dictionary<string, JsonElement> d)
+        {
+            if (d == null) return;
+            string S(string k) => d.TryGetValue(k, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+            double? N(string k) => d.TryGetValue(k, out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : (double?)null;
+            bool? B(string k) => d.TryGetValue(k, out var e) && (e.ValueKind == JsonValueKind.True || e.ValueKind == JsonValueKind.False) ? e.GetBoolean() : (bool?)null;
+            if (!string.IsNullOrEmpty(S("color"))) Color = Theme.FromHexString(S("color"));
+            WidthPt = N("width") ?? WidthPt;
+            FontSizePt = N("font") ?? FontSizePt;
+            if (Enum.TryParse(S("arrow"), out ArrowStyle a)) ArrowStyle = a;
+            if (Enum.TryParse(S("textStyle"), out TextStyle ts)) TextStyle = ts;
+            if (Enum.TryParse(S("blur"), out BlurMode bm)) BlurMode = bm;
+            BlurIntensity = N("blurIntensity") ?? BlurIntensity;
+            if (Enum.TryParse(S("spotShape"), out SpotShape ss)) SpotShape = ss;
+            SpotRadius = N("spotRadius") ?? SpotRadius;
+            SpotIntensity = N("spotIntensity") ?? SpotIntensity;
+            if (Enum.TryParse(S("counterStyle"), out CounterStyle cs)) CounterStyle = cs;
+            RectRadius = N("rectRadius") ?? RectRadius;
+            PolygonSides = N("polySides") ?? PolygonSides;
+            StarPoints = N("starPoints") ?? StarPoints;
+            StarRatio = N("starRatio") ?? StarRatio;
+            TextBoxRound = N("boxRound") ?? TextBoxRound;
+            if (S("boxColor") != null) TextBoxColor = S("boxColor") == "" ? (Color?)null : Theme.FromHexString(S("boxColor"));
+            TextOutline = N("outline") ?? TextOutline;
+            MagnifierZoom = N("magZoom") ?? MagnifierZoom;
+            if (Enum.TryParse(S("magShape"), out SpotShape ms)) MagnifierShape = ms;
+            MagnifierDetached = B("magDetached") ?? MagnifierDetached;
+        }
+
+        // ---------- Imagen que se puede volver a editar ----------
+
+        public Dictionary<string, JsonElement> ProjectSettings()
+        {
+            SaveLast();
+            return new Dictionary<string, JsonElement>(Settings.Current.EditorLast);
+        }
+
+        public void Restore(ProjectData p)
+        {
+            if (p.Settings != null) { ApplySettings(p.Settings); LoadBackground(p.Settings); }
+            Annotations = (p.Annotations ?? new List<AnnotationData>()).Select(d => d.ToAnnotation()).Where(a => a != null).ToList();
+            SelectedId = null;
+            NotifyOptions();
+        }
+
+        // ---------- Mis colores ----------
+
+        public List<string> CustomColors => Settings.Current.CustomColors;
+
+        /// <summary>Agrega un color propio al final (máximo 20) y, si se pide, lo usa.</summary>
+        public void AddCustomColor(Color c, bool apply)
+        {
+            var hex = Theme.ToHex(c);
+            if (!CustomColors.Contains(hex))
+            {
+                CustomColors.Add(hex);
+                while (CustomColors.Count > 20) CustomColors.RemoveAt(0);
+                Settings.Save();
+            }
+            if (apply) SetColor(c); else OptionsChanged?.Invoke();
+        }
+
+        public void MoveCustomColor(string hex, int index)
+        {
+            int i = CustomColors.IndexOf(hex);
+            if (i < 0) return;
+            CustomColors.RemoveAt(i);
+            CustomColors.Insert(Math.Max(0, Math.Min(CustomColors.Count, index)), hex);
+            Settings.Save();
+            OptionsChanged?.Invoke();
+        }
+
+        public void RemoveCustomColor(string hex) { CustomColors.Remove(hex); Settings.Save(); OptionsChanged?.Invoke(); }
 
         /// <summary>Tecla ¿ y ': cambia el tamaño de la herramienta activa.</summary>
         public void BumpSize(int d)
@@ -633,6 +1316,7 @@ namespace CapturaDeL
                 case Tool.Text: SetFontSize(Step(TextSizes, FontSizePt)); break;
                 case Tool.Spotlight: SetSpotRadius(Math.Max(0, Math.Min(80, SpotRadius + d * 4))); break;
                 case Tool.Pixelate: SetBlurIntensity(Math.Max(0, Math.Min(1, BlurIntensity + d * 0.1))); break;
+                case Tool.Magnifier: SetMagnifierZoom(Math.Max(1.25, Math.Min(8, MagnifierZoom + d * 0.5))); break;
                 default: SetWidth(Step(WidthPresets, WidthPt)); break;
             }
         }
@@ -665,7 +1349,7 @@ namespace CapturaDeL
                 else a.TransformPoints(f);
                 if (op == "left" || op == "right")
                 {
-                    if (a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Pixelate or Tool.Spotlight or Tool.Image)
+                    if (a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Pixelate or Tool.Spotlight or Tool.Image or Tool.Magnifier or Tool.Polygon or Tool.Star)
                     {
                         var r = a.Rect; a.Start = r.TopLeft; a.End = r.BottomRight;
                     }
@@ -678,6 +1362,7 @@ namespace CapturaDeL
         {
             CropMode = true;
             SelectedId = null;
+            FavoriteTemplate = null;
             CropDraft = new Rect(0, 0, Image.PixelWidth, Image.PixelHeight);
             ApplyRatioToDraft();
             Changed?.Invoke();
@@ -702,6 +1387,15 @@ namespace CapturaDeL
         public void ApplyCrop()
         {
             var r = CropDraft;
+            // Jalado más allá de la captura: se agrega espacio en blanco (y se recorta lo demás).
+            var full = FullRect; full.Inflate(0.5, 0.5);
+            if (r.Width > 4 && r.Height > 4 && !full.Contains(r))
+            {
+                CropMode = false;
+                ExtendCanvas(r);
+                return;
+            }
+            r = Rect.Intersect(r, FullRect);
             int x = (int)Math.Round(r.X), y = (int)Math.Round(r.Y), w = (int)Math.Round(r.Width), h = (int)Math.Round(r.Height);
             CropMode = false;
             if (w < 2 || h < 2 || (x == 0 && y == 0 && w == Image.PixelWidth && h == Image.PixelHeight)) { Changed?.Invoke(); OptionsChanged?.Invoke(); return; }
@@ -709,6 +1403,40 @@ namespace CapturaDeL
             Image = Imaging.Crop(Image, new Int32Rect(x, y, w, h));
             ImageVersion++; HideCache.Clear(); edgeColor = null;
             foreach (var a in Annotations) a.Move(-x, -y);
+            Changed?.Invoke();
+            OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Agranda la imagen con espacio en blanco alrededor (al jalar el recorte hacia afuera).</summary>
+        public void ExtendCanvas(Rect r)
+        {
+            int W = (int)Math.Round(r.Width), H = (int)Math.Round(r.Height);
+            if (W <= 4 || H <= 4 || W > 20000 || H > 20000) { Changed?.Invoke(); OptionsChanged?.Invoke(); return; }
+            double x = -Math.Round(r.X), y = -Math.Round(r.Y);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, W, H));
+                dc.DrawImage(Image, new Rect(x, y, Image.PixelWidth, Image.PixelHeight));
+            }
+            var outImg = Imaging.ToBgra(Imaging.Render(dv, W, H));
+            PushUndo();
+            foreach (var a in Annotations) a.Move(x, y);
+            Image = outImg;
+            ImageVersion++; HideCache.Clear(); edgeColor = null;
+            CropDraft = FullRect;
+            Changed?.Invoke();
+            OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Vuelve a la captura tal como se tomó (sin recortes, giros ni cambios de tamaño).</summary>
+        public void RevertToOriginal()
+        {
+            if (ReferenceEquals(Image, Original)) return;
+            PushUndo();
+            Image = Original;
+            ImageVersion++; HideCache.Clear(); edgeColor = null;
+            CropDraft = FullRect;
             Changed?.Invoke();
             OptionsChanged?.Invoke();
         }
@@ -783,7 +1511,7 @@ namespace CapturaDeL
                 if (FrozenExtent.HasValue) return FrozenExtent.Value;
                 var r = new Rect(0, 0, Image.PixelWidth, Image.PixelHeight);
                 if (!Settings.Current.AutoExpandCanvas || CropMode) return r;
-                foreach (var a in Annotations.Where(a => !a.Hidden && a.Tool != Tool.Spotlight && a.Tool != Tool.Pixelate))
+                foreach (var a in Annotations.Where(a => !a.Hidden && a.Tool != Tool.Spotlight && a.Tool != Tool.Pixelate && a.Tool != Tool.Magnifier))
                 {
                     var b = a.Bounds();
                     if (a.IsRotated)
@@ -849,20 +1577,20 @@ namespace CapturaDeL
             try
             {
                 string S(string k) => d.TryGetValue(k, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+                if (Enum.TryParse(S("tool"), out Tool t) && t != Tool.Select && t != Tool.Image) { tool = t == Tool.FilledRect ? Tool.Rect : t; LastDrawTool = tool; }
+                ApplySettings(d);
+                LoadBackground(d);
+            }
+            catch { }
+        }
+
+        void LoadBackground(Dictionary<string, JsonElement> d)
+        {
+            try
+            {
+                string S(string k) => d.TryGetValue(k, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
                 double? N(string k) => d.TryGetValue(k, out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : (double?)null;
                 bool? B(string k) => d.TryGetValue(k, out var e) && (e.ValueKind == JsonValueKind.True || e.ValueKind == JsonValueKind.False) ? e.GetBoolean() : (bool?)null;
-                if (Enum.TryParse(S("tool"), out Tool t) && t != Tool.Select && t != Tool.Image) { tool = t; LastDrawTool = t; }
-                if (S("color") != null) Color = Theme.FromHexString(S("color"));
-                WidthPt = N("width") ?? WidthPt;
-                FontSizePt = N("font") ?? FontSizePt;
-                if (Enum.TryParse(S("arrow"), out ArrowStyle a)) ArrowStyle = a;
-                if (Enum.TryParse(S("textStyle"), out TextStyle ts)) TextStyle = ts;
-                if (Enum.TryParse(S("blur"), out BlurMode bm)) BlurMode = bm;
-                BlurIntensity = N("blurIntensity") ?? BlurIntensity;
-                if (Enum.TryParse(S("spotShape"), out SpotShape ss)) SpotShape = ss;
-                SpotRadius = N("spotRadius") ?? SpotRadius;
-                SpotIntensity = N("spotIntensity") ?? SpotIntensity;
-                if (Enum.TryParse(S("counterStyle"), out CounterStyle cs)) CounterStyle = cs;
                 if (Enum.TryParse(S("bgKind"), out BGKind bk)) BgKind = bk;
                 BgGradient = (int)(N("bgGradient") ?? 0);
                 BgWallpaper = S("bgWallpaper");
@@ -875,6 +1603,10 @@ namespace CapturaDeL
                 Corners = N("corners") ?? Corners;
                 Alignment = (int)(N("alignment") ?? Alignment);
                 if (Enum.TryParse(S("bgRatio"), out BGRatio br)) BgRatio = br;
+                WallpaperBlur = N("wallBlur") ?? WallpaperBlur;
+                WallpaperZoom = N("wallZoom") ?? WallpaperZoom;
+                WallpaperOffsetX = N("wallX") ?? WallpaperOffsetX;
+                WallpaperOffsetY = N("wallY") ?? WallpaperOffsetY;
                 if (BgKind == BGKind.Wallpaper && (BgWallpaper == null || !System.IO.File.Exists(BgWallpaper))) BgKind = BGKind.None;
             }
             catch { }
@@ -884,16 +1616,16 @@ namespace CapturaDeL
         {
             var o = new Dictionary<string, object>
             {
-                ["tool"] = LastDrawTool.ToString(), ["color"] = Theme.ToHex(Color), ["width"] = WidthPt, ["font"] = FontSizePt,
-                ["arrow"] = ArrowStyle.ToString(), ["textStyle"] = TextStyle.ToString(), ["blur"] = BlurMode.ToString(),
-                ["blurIntensity"] = BlurIntensity, ["spotShape"] = SpotShape.ToString(), ["spotRadius"] = SpotRadius,
-                ["spotIntensity"] = SpotIntensity, ["counterStyle"] = CounterStyle.ToString(), ["bgKind"] = BgKind.ToString(),
+                ["tool"] = LastDrawTool.ToString(), ["bgKind"] = BgKind.ToString(),
                 ["bgGradient"] = BgGradient, ["bgWallpaper"] = BgWallpaper ?? "", ["bgBlur"] = BgBlur, ["bgColor"] = Theme.ToHex(BgColor),
                 ["padding"] = Padding, ["inset"] = Inset, ["autoBalance"] = AutoBalance, ["shadow"] = Shadow, ["corners"] = Corners,
                 ["alignment"] = Alignment, ["bgRatio"] = BgRatio.ToString(),
+                ["wallBlur"] = WallpaperBlur, ["wallZoom"] = WallpaperZoom, ["wallX"] = WallpaperOffsetX, ["wallY"] = WallpaperOffsetY,
             };
             var json = JsonSerializer.Serialize(o);
-            Settings.Current.EditorLast = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
+            var d = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
+            foreach (var kv in StyleSettings()) d[kv.Key] = kv.Value;
+            Settings.Current.EditorLast = d;
             Settings.Save();
         }
     }

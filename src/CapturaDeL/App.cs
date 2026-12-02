@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Linq;
@@ -49,6 +50,14 @@ namespace CapturaDeL
     {
         static Mutex mutex;
         public static string[] Args = Array.Empty<string>();
+        public static List<string> PendingOpen = new List<string>();
+
+        /// <summary>Imágenes pasadas por «Abrir con» (o arrastradas sobre el programa).</summary>
+        public static List<string> FilesToOpen(string[] args)
+        {
+            var exts = new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".heic" };
+            return args.Where(a => !a.StartsWith("--") && File.Exists(a) && exts.Contains(Path.GetExtension(a).ToLowerInvariant())).ToList();
+        }
 
         [STAThread]
         public static int Main(string[] args)
@@ -60,12 +69,15 @@ namespace CapturaDeL
                 mutex = new Mutex(true, @"Local\CapturaDeL-Instancia", out bool created);
                 if (!created)
                 {
-                    // Ya está abierta: se le pide que muestre los Ajustes.
+                    // Ya está abierta: se le pasan las imágenes a abrir («Abrir con») o se le pide que muestre los Ajustes.
+                    var files = FilesToOpen(args);
+                    if (files.Count > 0) { try { File.WriteAllLines(Path.Combine(Settings.Folder, "abrir.txt"), files); } catch { } }
                     try { using var ev = EventWaitHandle.OpenExisting(@"Local\CapturaDeL-Mostrar"); ev.Set(); } catch { }
                     return 0;
                 }
             }
             var app = new App { SelfTestMode = selfTest };
+            PendingOpen = FilesToOpen(args);
             int code = app.Run();
             GC.KeepAlive(mutex);
             return code;
@@ -107,7 +119,9 @@ namespace CapturaDeL
                 var names = string.Join(", ", HotkeyManager.Shared.Failed.Select(HotkeyInfo.Title));
                 HUD.Toast("Otra app ya usa un atajo", "close", $"Cámbialo en Ajustes › Atajos: {names}", 5);
             }
-            if (!Settings.Current.Onboarded && !Program.Args.Contains("--bandeja")) OnboardingWindow.ShowWindow();
+            bool opening = Program.PendingOpen.Count > 0;
+            if (!Settings.Current.Onboarded && !Program.Args.Contains("--bandeja") && !opening) OnboardingWindow.ShowWindow();
+            foreach (var f in Program.PendingOpen) ProjectStore.Open(f);
             ListenForSecondInstance();
         }
 
@@ -119,7 +133,18 @@ namespace CapturaDeL
                 while (true)
                 {
                     ev.WaitOne();
-                    Dispatcher.BeginInvoke(new Action(() => PreferencesWindow.ShowPane()));
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        var pending = Path.Combine(Settings.Folder, "abrir.txt");
+                        if (File.Exists(pending))
+                        {
+                            string[] files = Array.Empty<string>();
+                            try { files = File.ReadAllLines(pending); File.Delete(pending); } catch { }
+                            foreach (var f in files.Where(File.Exists)) ProjectStore.Open(f);
+                            if (files.Length > 0) return;
+                        }
+                        PreferencesWindow.ShowPane();
+                    }));
                 }
             }) { IsBackground = true };
             t.Start();

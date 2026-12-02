@@ -547,7 +547,8 @@ namespace CapturaDeL
                 UI.Row("Dibujo suavizado", Sw(S.SmoothDrawing, v => S.SmoothDrawing = v)),
                 UI.Row("Recordar si la herramienta de fondo estaba abierta", Sw(S.RememberBackgroundTool, v => S.RememberBackgroundTool = v)),
                 UI.Row("Dibujar sombra en los objetos", Sw(S.ObjectShadow, v => S.ObjectShadow = v)),
-                UI.Row("Ampliar el lienzo automáticamente", Sw(S.AutoExpandCanvas, v => S.AutoExpandCanvas = v))));
+                UI.Row("Ampliar el lienzo automáticamente", Sw(S.AutoExpandCanvas, v => S.AutoExpandCanvas = v)),
+                UI.Row("Guías inteligentes", Sw(S.SmartGuides, v => S.SmartGuides = v), "Al mover un elemento aparecen líneas para alinearlo con otros o con el centro. Mantén Ctrl para moverlo libre.")));
             sp.Children.Add(UI.Section("Ventana"));
             sp.Children.Add(UI.CardRows(UI.Row("Siempre encima", Sw(S.EditorOnTop, v => S.EditorOnTop = v))));
             sp.Children.Add(UI.Section("Accesibilidad"));

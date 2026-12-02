@@ -102,6 +102,7 @@ namespace CapturaDeL
             pins.Enabled = PinWindow.All.Count > 0;
             menu.Items.Add(pins);
             Add(HotkeyAction.History);
+            Add(HotkeyAction.ShowDesktop);
             Add(HotkeyAction.DesktopIcons);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(new WF.ToolStripMenuItem("Ajustes…", MenuIcon("gear"), (s, e) => Later(() => PreferencesWindow.ShowPane())));
@@ -121,11 +122,8 @@ namespace CapturaDeL
         static void OpenImage()
         {
             var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff" };
-            if (dlg.ShowDialog() == true)
-            {
-                var img = Imaging.Load(dlg.FileName);
-                if (img != null) EditorWindow.Open(img, ScreenCapture.CursorMonitor().Scale, Settings.Current.AfterShowOverlay);
-            }
+            // Si es una imagen guardada con Captura de L, vuelven sus anotaciones editables.
+            if (dlg.ShowDialog() == true) ProjectStore.Open(dlg.FileName);
         }
 
         static void PinClipboard()

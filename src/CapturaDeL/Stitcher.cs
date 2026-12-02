@@ -18,6 +18,7 @@ namespace CapturaDeL
         bool fixedFound;
         readonly List<(int y, byte[] rows, int count)> slices = new List<(int, byte[], int)>();
         int contentHeight;
+        int contentTop;          // < 0 si se subió por encima del inicio
         int offset;
         byte[] footer; int footerRows;
         public int Still { get; private set; }
@@ -28,7 +29,7 @@ namespace CapturaDeL
         int Bottom => Math.Max(Math.Min(Region, contentHeight), Math.Min(contentHeight, offset + Region));
 
         /// <summary>Alto de la imagen final (cabecera + contenido + pie).</summary>
-        public int Height => first == null ? 0 : lo + Bottom + (H - hi);
+        public int Height => first == null ? 0 : lo + (Bottom - contentTop) + (H - hi);
         public int Width => W;
 
         static byte[] Rows(byte[] px, int w, int y0, int count)
@@ -47,6 +48,7 @@ namespace CapturaDeL
                 prevSig = sig; firstSig = sig;
                 lo = 0; hi = h;
                 contentHeight = h;
+                contentTop = 0;
                 slices.Clear();
                 slices.Add((0, Rows(px, w, 0, h), h));
                 return Height;
@@ -68,6 +70,7 @@ namespace CapturaDeL
                 slices.Clear();
                 slices.Add((0, Rows(first, W, lo, hi - lo), hi - lo));
                 contentHeight = hi - lo;
+                contentTop = 0;
                 offset = 0;
                 prevSig = firstSig;
             }
@@ -112,10 +115,20 @@ namespace CapturaDeL
             if (viewBottom > contentHeight)
             {
                 int n = Math.Min(M, viewBottom - contentHeight);
-                if (contentHeight + n <= MaxHeight)
+                if (contentHeight - contentTop + n <= MaxHeight)
                 {
                     slices.Add((contentHeight, Rows(px, W, hi - n, n), n));
                     contentHeight += n;
+                }
+            }
+            if (offset < contentTop)
+            {
+                // Hacia arriba: lo nuevo aparece arriba y se agrega antes de lo que ya había.
+                int n = Math.Min(M, contentTop - offset);
+                if (contentHeight - contentTop + n <= MaxHeight)
+                {
+                    slices.Add((contentTop - n, Rows(px, W, lo, n), n));
+                    contentTop -= n;
                 }
             }
             if (hi < H) { footer = Rows(px, W, hi, H - hi); footerRows = H - hi; }
@@ -137,7 +150,8 @@ namespace CapturaDeL
             if (first == null) return null;
             int B = Bottom;
             int foot = H - hi;
-            height = lo + B + foot;
+            int span = B - contentTop;
+            height = lo + span + foot;
             var o = new byte[W * 4 * height];
             int stride = W * 4;
             if (lo > 0) Buffer.BlockCopy(first, 0, o, 0, lo * stride);
@@ -145,12 +159,12 @@ namespace CapturaDeL
             {
                 if (y >= B) continue;
                 int n = Math.Min(count, B - y);
-                Buffer.BlockCopy(rows, 0, o, (lo + y) * stride, n * stride);
+                Buffer.BlockCopy(rows, 0, o, (lo + y - contentTop) * stride, n * stride);
             }
             if (foot > 0)
             {
-                if (footer != null && footerRows == foot) Buffer.BlockCopy(footer, 0, o, (lo + B) * stride, foot * stride);
-                else Buffer.BlockCopy(first, hi * stride, o, (lo + B) * stride, foot * stride);
+                if (footer != null && footerRows == foot) Buffer.BlockCopy(footer, 0, o, (lo + span) * stride, foot * stride);
+                else Buffer.BlockCopy(first, hi * stride, o, (lo + span) * stride, foot * stride);
             }
             return o;
         }

@@ -121,6 +121,8 @@ namespace CapturaDeL
         public bool EditorSidebar { get; set; } = true;
         public bool EditorLayers { get; set; } = false;
         public List<string> CustomColors { get; set; } = new List<string>();
+        public bool SmartGuides { get; set; } = true;
+        public List<FavoriteData> Favorites { get; set; } = new List<FavoriteData>();
         public Dictionary<string, JsonElement> EditorLast { get; set; } = new Dictionary<string, JsonElement>();
 
         // Grabación

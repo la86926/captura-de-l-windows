@@ -15,6 +15,19 @@ namespace CapturaDeL
     {
         public static bool Busy => SelectionOverlay.IsOpen;
 
+        /// <summary>El escritorio limpio, como Windows + D (otra vez: vuelven las ventanas).</summary>
+        public static void ShowDesktop()
+        {
+            try
+            {
+                var t = Type.GetTypeFromProgID("Shell.Application");
+                var sh = Activator.CreateInstance(t);
+                t.InvokeMember("ToggleDesktop", System.Reflection.BindingFlags.InvokeMethod, null, sh, null);
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(sh);
+            }
+            catch (Exception ex) { AppInfo.Log("Mostrar escritorio: " + ex.Message); }
+        }
+
         public static void Perform(HotkeyAction a)
         {
             if (RecordingController.Shared.IsRecording && (a == HotkeyAction.RecordVideo || a == HotkeyAction.RecordGif))
@@ -37,6 +50,7 @@ namespace CapturaDeL
                 case HotkeyAction.RecordVideo: RecordingController.Shared.Start(false); break;
                 case HotkeyAction.RecordGif: RecordingController.Shared.Start(true); break;
                 case HotkeyAction.History: HistoryWindow.ShowWindow(); break;
+                case HotkeyAction.ShowDesktop: ShowDesktop(); break;
                 case HotkeyAction.DesktopIcons:
                     bool v = DesktopIcons.Visible;
                     DesktopIcons.SetVisible(!v);

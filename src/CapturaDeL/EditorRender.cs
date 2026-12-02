@@ -72,14 +72,52 @@ namespace CapturaDeL
             return b;
         }
 
-        public static void DrawAspectFill(DrawingContext dc, BitmapSource img, Rect r)
+        public static void DrawAspectFill(DrawingContext dc, BitmapSource img, Rect r) => DrawAspectFill(dc, img, r, 1, 0, 0);
+
+        /// <summary>Llena el rectángulo con la imagen; con zoom (≥1) y desplazamiento (−1…1) para elegir qué parte se ve.</summary>
+        public static void DrawAspectFill(DrawingContext dc, BitmapSource img, Rect r, double zoom, double offX, double offY)
         {
-            double s = Math.Max(r.Width / img.PixelWidth, r.Height / img.PixelHeight);
+            if (img == null || img.PixelWidth == 0 || img.PixelHeight == 0) return;
+            double s = Math.Max(r.Width / img.PixelWidth, r.Height / img.PixelHeight) * Math.Max(1, zoom);
             double w = img.PixelWidth * s, h = img.PixelHeight * s;
+            double ox = Math.Max(-1, Math.Min(1, offX)) * (w - r.Width) / 2;
+            double oy = Math.Max(-1, Math.Min(1, offY)) * (h - r.Height) / 2;
             dc.PushClip(new RectangleGeometry(r));
-            dc.DrawImage(img, new Rect(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h));
+            dc.DrawImage(img, new Rect(r.X + (r.Width - w) / 2 + ox, r.Y + (r.Height - h) / 2 + oy, w, h));
             dc.Pop();
         }
+
+        static readonly Dictionary<string, BitmapSource> blurCache = new Dictionary<string, BitmapSource>();
+
+        /// <summary>Fondo de pantalla desenfocado (como en Apple): bordes extendidos, nada queda transparente.</summary>
+        public static BitmapSource BlurredWallpaper(string path, double amount)
+        {
+            var src = Wallpaper(path);
+            if (src == null) return null;
+            double a = Math.Round(Math.Max(0, Math.Min(1, amount)) * 50) / 50;
+            if (a <= 0) return src;
+            string key = path + "|" + a;
+            if (blurCache.TryGetValue(key, out var c)) return c;
+            double f = Math.Min(1.0, 600.0 / Math.Max(src.PixelWidth, src.PixelHeight));
+            var small = f < 1 ? Imaging.Scale(src, f, f) : src;
+            int rad = Math.Max(1, (int)Math.Round(Math.Max(small.PixelWidth, small.PixelHeight) * 0.06 * a));
+            var outImg = Imaging.Blur(small, rad);
+            if (blurCache.Count > 10) blurCache.Clear();
+            blurCache[key] = outImg;
+            return outImg;
+        }
+
+        public static bool IsUserWallpaper(string path) => Settings.Current.UserWallpapers.Contains(path);
+
+        public static void RemoveWallpaper(string path)
+        {
+            Settings.Current.UserWallpapers.Remove(path);
+            Settings.Save();
+            wallCache.Remove(path);
+            foreach (var k in blurCache.Keys.Where(k => k.StartsWith(path + "|")).ToList()) blurCache.Remove(k);
+        }
+
+        public static void PurgeCaches() { wallCache.Clear(); blurCache.Clear(); }
 
         public static IEnumerable<string> Wallpapers()
         {
@@ -119,8 +157,8 @@ namespace CapturaDeL
                     {
                         case BGKind.Gradient: Backgrounds.DrawGradient(dc, m.BgGradient, full); break;
                         case BGKind.Wallpaper:
-                            var wp = Backgrounds.Wallpaper(m.BgWallpaper);
-                            if (wp != null) Backgrounds.DrawAspectFill(dc, wp, full);
+                            var wp = m.WallpaperBlur > 0.005 ? Backgrounds.BlurredWallpaper(m.BgWallpaper, m.WallpaperBlur) : Backgrounds.Wallpaper(m.BgWallpaper);
+                            if (wp != null) Backgrounds.DrawAspectFill(dc, wp, full, m.WallpaperZoom, m.WallpaperOffsetX, m.WallpaperOffsetY);
                             break;
                         case BGKind.Blurred:
                             Backgrounds.DrawAspectFill(dc, m.BlurredImage, full);
@@ -187,19 +225,68 @@ namespace CapturaDeL
             return root;
         }
 
-        static bool HasShadow(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Line or Tool.Arrow or Tool.Counter or Tool.Pencil or Tool.Image;
+        static bool HasShadow(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Counter or Tool.Pencil or Tool.Image;
 
         public static DrawingVisual AnnotationVisual(Annotation a, EditorModel m, bool shadows)
         {
             var v = new DrawingVisual();
             if (shadows && HasShadow(a.Tool))
-                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.Width * 1.4), ShadowDepth = Math.Max(1, a.Width * 0.18), Direction = 270, Opacity = 0.28, Color = Colors.Black };
-            else if (shadows && a.Tool == Tool.Text && ToolInfo.HasBox(a.TextStyle))
-                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(4, a.FontSize * 0.2), ShadowDepth = Math.Max(1, a.FontSize * 0.04), Direction = 270, Opacity = 0.22 };
-            else if (a.Tool == Tool.Text && (a.TextStyle == TextStyle.Standard || a.TextStyle == TextStyle.Rounded || a.TextStyle == TextStyle.Mono))
-                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.FontSize * 0.12), ShadowDepth = 0, Opacity = 0.3 };
+                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.Width * 1.6), ShadowDepth = Math.Max(1, a.Width * 0.15), Direction = 270, Opacity = 0.22, Color = Colors.Black };
+            else if (shadows && a.Tool == Tool.Arrow)
+            {
+                // Un solo color y una sola pieza; sombra paralela muy sutil (sin relieve).
+                double h = a.ArrowHeadLength;
+                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, h * 0.12), ShadowDepth = Math.Max(1, h * 0.025), Direction = 270, Opacity = 0.16, Color = Colors.Black };
+            }
+            else if (a.Tool == Tool.Text)
+            {
+                if (ToolInfo.HasBox(a.TextStyle)) { if (shadows) v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.FontSize * 0.14), ShadowDepth = 1, Direction = 270, Opacity = 0.14 }; }
+                else if (a.TextStyle == TextStyle.Outlined) { if (shadows) v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.FontSize * 0.12), ShadowDepth = Math.Max(1, a.FontSize * 0.02), Direction = 270, Opacity = 0.22 }; }
+                else v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.FontSize * 0.1), ShadowDepth = 0, Opacity = 0.25 };
+            }
+            else if (shadows && a.Tool == Tool.Magnifier)
+                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(8, a.Rect.Width * 0.08), ShadowDepth = Math.Max(2, a.Rect.Height * 0.02), Direction = 270, Opacity = 0.28 };
+            if (a.Tool == Tool.Magnifier)
+                RenderOptions.SetBitmapScalingMode(v, a.Zoom >= 3 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
             using (var dc = v.RenderOpen()) Draw(dc, a, m);
             return v;
+        }
+
+        /// <summary>Rectángulo con las esquinas suaves de Apple (curvatura continua).</summary>
+        public static Geometry AppleRounded(Rect r, double radius)
+        {
+            double rad = Math.Max(0, Math.Min(radius, Math.Min(r.Width, r.Height) / 2));
+            if (rad < 0.3) return new RectangleGeometry(r);
+            double e = Math.Min(rad * 1.28, Math.Min(r.Width, r.Height) / 2);   // donde empieza la curva
+            double k = e * 0.45;                                                   // tiradores de la curva
+            var g = new StreamGeometry();
+            using (var c = g.Open())
+            {
+                double x0 = r.Left, y0 = r.Top, x1 = r.Right, y1 = r.Bottom;
+                c.BeginFigure(new Point(x0 + e, y0), true, true);
+                c.LineTo(new Point(x1 - e, y0), true, true);
+                c.BezierTo(new Point(x1 - k, y0), new Point(x1, y0 + k), new Point(x1, y0 + e), true, true);
+                c.LineTo(new Point(x1, y1 - e), true, true);
+                c.BezierTo(new Point(x1, y1 - k), new Point(x1 - k, y1), new Point(x1 - e, y1), true, true);
+                c.LineTo(new Point(x0 + e, y1), true, true);
+                c.BezierTo(new Point(x0 + k, y1), new Point(x0, y1 - k), new Point(x0, y1 - e), true, true);
+                c.LineTo(new Point(x0, y0 + e), true, true);
+                c.BezierTo(new Point(x0, y0 + k), new Point(x0 + k, y0), new Point(x0 + e, y0), true, true);
+            }
+            g.Freeze();
+            return g;
+        }
+
+        static Geometry PolygonGeometry(List<Point> v)
+        {
+            var g = new StreamGeometry();
+            using (var c = g.Open())
+            {
+                c.BeginFigure(v[0], true, true);
+                c.PolyLineTo(v.Skip(1).ToList(), true, true);
+            }
+            g.Freeze();
+            return g;
         }
 
         public static void Draw(DrawingContext dc, Annotation a, EditorModel m)
@@ -211,11 +298,26 @@ namespace CapturaDeL
             switch (a.Tool)
             {
                 case Tool.Rect:
-                    { double r = a.Width * 0.8; dc.DrawRoundedRectangle(null, pen, a.Rect, r, r); break; }
+                    dc.DrawGeometry(null, pen, AppleRounded(a.Rect, a.Radius)); break;
                 case Tool.FilledRect:
-                    { double r = Math.Max(3, m.Scale * 3); dc.DrawRoundedRectangle(brush, null, a.Rect, r, r); break; }
+                    dc.DrawGeometry(brush, null, AppleRounded(a.Rect, a.Radius)); break;
                 case Tool.Ellipse:
-                    { var r = a.Rect; dc.DrawEllipse(null, pen, new Point(r.X + r.Width / 2, r.Y + r.Height / 2), r.Width / 2, r.Height / 2); break; }
+                    {
+                        var r = a.Rect;
+                        var c = new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+                        if (a.Filled) dc.DrawEllipse(brush, null, c, r.Width / 2, r.Height / 2);
+                        else dc.DrawEllipse(null, pen, c, r.Width / 2, r.Height / 2);
+                        break;
+                    }
+                case Tool.Polygon:
+                case Tool.Star:
+                    {
+                        var v = a.PolygonVertices;
+                        if (v.Count < 3) break;
+                        var g = PolygonGeometry(v);
+                        if (a.Filled) dc.DrawGeometry(brush, null, g); else dc.DrawGeometry(null, pen, g);
+                        break;
+                    }
                 case Tool.Line:
                     dc.DrawLine(pen, a.Start, a.End); break;
                 case Tool.Arrow:
@@ -231,12 +333,14 @@ namespace CapturaDeL
                         {
                             SpotShape.Ellipse => new EllipseGeometry(a.Rect),
                             SpotShape.Rect => new RectangleGeometry(a.Rect, 4 * m.Scale, 4 * m.Scale),
-                            _ => new RectangleGeometry(a.Rect, Math.Min(a.Radius, Math.Min(a.Rect.Width, a.Rect.Height) / 2), Math.Min(a.Radius, Math.Min(a.Rect.Width, a.Rect.Height) / 2)),
+                            _ => AppleRounded(a.Rect, a.Radius),
                         };
                         var g = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(outer), shape);
                         dc.DrawGeometry(new SolidColorBrush(Color.FromArgb((byte)(255 * (0.2 + a.Intensity * 0.65)), 0, 0, 0)), null, g);
                         break;
                     }
+                case Tool.Magnifier:
+                    DrawMagnifier(dc, a, m); break;
                 case Tool.Counter:
                     DrawCounter(dc, a); break;
                 case Tool.Pencil:
@@ -252,6 +356,61 @@ namespace CapturaDeL
                     break;
             }
             if (rot) dc.Pop();
+        }
+
+        // ---------- Lupa ----------
+
+        public static Geometry MagnifierShape(Annotation a, Rect r) => a.SpotShape switch
+        {
+            SpotShape.Ellipse => new EllipseGeometry(r),
+            SpotShape.Rect => new RectangleGeometry(r, Math.Min(r.Width, r.Height) * 0.04, Math.Min(r.Width, r.Height) * 0.04),
+            _ => AppleRounded(r, Math.Min(r.Width, r.Height) * 0.22),
+        };
+
+        /// <summary>Lupa: amplía la captura debajo de ella (o en otro lugar, unida con una línea fina).</summary>
+        static void DrawMagnifier(DrawingContext dc, Annotation a, EditorModel m)
+        {
+            var r = a.Rect;
+            if (r.Width <= 2 || r.Height <= 2) return;
+            double z = Math.Max(1.05, a.Zoom);
+            var src = a.Control ?? new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+            double sw = r.Width / z, sh = r.Height / z;
+            var srcRect = new Rect(src.X - sw / 2, src.Y - sh / 2, sw, sh);
+            var border = new SolidColorBrush(a.Color);
+            double bw = Math.Max(0, a.Width);
+            if (a.Control != null)
+            {
+                double dx = r.X + r.Width / 2 - src.X, dy = r.Y + r.Height / 2 - src.Y;
+                double d = Math.Max(1, Math.Sqrt(dx * dx + dy * dy));
+                double ux = dx / d, uy = dy / d;
+                var thin = new Pen(border, Math.Max(1, bw * 0.5)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                if (d > Math.Min(r.Width, r.Height) / 2 + Math.Min(sw, sh) / 2)
+                {
+                    var s0 = new Point(src.X + ux * Math.Min(sw, sh) / 2, src.Y + uy * Math.Min(sw, sh) / 2);
+                    var s1 = new Point(r.X + r.Width / 2 - ux * Math.Min(r.Width, r.Height) / 2, r.Y + r.Height / 2 - uy * Math.Min(r.Width, r.Height) / 2);
+                    dc.DrawLine(thin, s0, s1);
+                }
+                dc.DrawGeometry(null, thin, MagnifierShape(a, srcRect));
+            }
+            var lens = MagnifierShape(a, r);
+            dc.DrawGeometry(Brushes.White, null, lens);
+            dc.PushClip(lens);
+            var full = new Rect(0, 0, m.Image.PixelWidth, m.Image.PixelHeight);
+            var vis = Rect.Intersect(srcRect, full);
+            if (!vis.IsEmpty && vis.Width >= 1 && vis.Height >= 1)
+            {
+                var ir = Imaging.Clamp(new Int32Rect((int)Math.Floor(vis.X), (int)Math.Floor(vis.Y), (int)Math.Ceiling(vis.Width), (int)Math.Ceiling(vis.Height)), m.Image.PixelWidth, m.Image.PixelHeight);
+                if (ir.Width > 0 && ir.Height > 0)
+                {
+                    var piece = new CroppedBitmap(m.Image, ir);
+                    var dst = new Rect(r.X + (ir.X - srcRect.X) * z, r.Y + (ir.Y - srcRect.Y) * z, ir.Width * z, ir.Height * z);
+                    dc.DrawImage(piece, dst);
+                }
+            }
+            dc.Pop();
+            if (bw > 0.2) { var ins = r; ins.Inflate(-bw / 2, -bw / 2); if (ins.Width > 0 && ins.Height > 0) dc.DrawGeometry(null, new Pen(border, bw), MagnifierShape(a, ins)); }
+            var gl = r; gl.Inflate(-(bw + 1), -(bw + 1));
+            if (gl.Width > 0 && gl.Height > 0) dc.DrawGeometry(null, new Pen(Theme.Brush(0xFFFFFF, 115), 1), MagnifierShape(a, gl));
         }
 
         static Geometry StrokeGeometry(List<Point> pts)
@@ -285,89 +444,111 @@ namespace CapturaDeL
             return v;
         }
 
-        static Geometry Head(Point tip, Vector u, double L, double H)
+        /// <summary>Polígono cerrado con un redondeo propio en cada vértice (0 = esquina viva).</summary>
+        public static Geometry RoundedPolygon(IList<(Point p, double r)> v)
         {
-            var n = new Vector(-u.Y, u.X);
-            var back = tip - u * L;
             var g = new StreamGeometry();
+            int n = v.Count;
+            if (n < 3) return g;
             using (var c = g.Open())
             {
-                c.BeginFigure(tip, true, true);
-                c.LineTo(back + n * H, true, true);
-                c.LineTo(back - n * H, true, true);
+                var a0 = v[n - 1].p; var b0 = v[0].p;
+                c.BeginFigure(new Point((a0.X + b0.X) / 2, (a0.Y + b0.Y) / 2), true, true);
+                for (int i = 0; i < n; i++)
+                {
+                    var cur = v[i].p; var next = v[(i + 1) % n].p; var prev = v[(i - 1 + n) % n].p;
+                    double r = v[i].r;
+                    if (r > 0)
+                    {
+                        var d1 = prev - cur; var d2 = next - cur;
+                        double l1 = d1.Length, l2 = d2.Length;
+                        if (l1 < 1e-6 || l2 < 1e-6) { c.LineTo(cur, true, true); continue; }
+                        d1 /= l1; d2 /= l2;
+                        double ang = Math.Acos(Math.Max(-1, Math.Min(1, d1.X * d2.X + d1.Y * d2.Y)));
+                        double maxT = Math.Min(l1, l2) / 2;
+                        r = Math.Min(r, maxT * Math.Tan(ang / 2));
+                        if (r > 0.05 && ang > 1e-3)
+                        {
+                            double t = r / Math.Tan(ang / 2);
+                            var t1 = cur + d1 * t; var t2 = cur + d2 * t;
+                            double cross = d1.X * d2.Y - d1.Y * d2.X;
+                            c.LineTo(t1, true, true);
+                            c.ArcTo(t2, new Size(r, r), 0, false, cross > 0 ? SweepDirection.Counterclockwise : SweepDirection.Clockwise, true, true);
+                        }
+                        else c.LineTo(cur, true, true);
+                    }
+                    else c.LineTo(cur, true, true);
+                }
             }
             g.Freeze();
             return g;
         }
 
+        /// <summary>Flechas de relleno sólido de un solo color (como en Mac):
+        /// Normal: cuerpo en cuña con cola redondeada y punta triangular de esquinas redondeadas.
+        /// Elegante: cola de aguja y punta de dardo con aletas hacia atrás; todo afilado.</summary>
         public static void DrawArrow(DrawingContext dc, Annotation a)
         {
-            double w = Math.Max(1, a.Width);
             double len = (a.End - a.Start).Length;
             if (len <= 2) return;
             var brush = new SolidColorBrush(a.Color);
-            var pen = new Pen(brush, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            var thin = new Pen(brush, w * 0.4) { LineJoin = PenLineJoin.Round };
-            double L = Math.Min(len * 0.45, Math.Max(10, w * 3.8)), H = L * 0.55;
+            double h = a.ArrowHeadLength;
+
+            if (a.ArrowStyle == ArrowStyle.Curved)
+            {
+                var cp = a.Control ?? Annotation.DefaultControl(a.Start, a.End);
+                var u0 = Unit(cp, a.End);
+                if (u0 == null) return;
+                var u = u0.Value; var n = new Vector(-u.Y, u.X);
+                double B = h * 0.42;
+                var baseP = a.End - u * h;
+                var e = a.End - u * h * 0.9;
+                var g = new StreamGeometry();
+                using (var c = g.Open()) { c.BeginFigure(a.Start, false, false); c.QuadraticBezierTo(cp, e, true, true); }
+                g.Freeze();
+                dc.DrawGeometry(null, new Pen(brush, Math.Max(a.Width, B * 0.5)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, g);
+                double rc0 = h * 0.05;
+                dc.DrawGeometry(brush, null, RoundedPolygon(new List<(Point, double)> { (baseP + n * B, rc0), (a.End, rc0), (baseP - n * B, rc0) }));
+                return;
+            }
+
+            var uu = Unit(a.Start, a.End);
+            if (uu == null) return;
+            var U = uu.Value; var N = new Vector(-U.Y, U.X);
+            Point P(double x, double y) => a.Start + U * x + N * y;
+            Geometry path;
             switch (a.ArrowStyle)
             {
-                case ArrowStyle.Standard:
-                case ArrowStyle.Double:
-                    {
-                        var u = Unit(a.Start, a.End);
-                        if (u == null) return;
-                        var s = a.ArrowStyle == ArrowStyle.Double ? a.Start + u.Value * L * 0.8 : a.Start;
-                        var e = a.End - u.Value * L * 0.8;
-                        dc.DrawLine(pen, s, e);
-                        dc.DrawGeometry(brush, thin, Head(a.End, u.Value, L, H));
-                        if (a.ArrowStyle == ArrowStyle.Double) dc.DrawGeometry(brush, thin, Head(a.Start, -u.Value, L, H));
-                        break;
-                    }
                 case ArrowStyle.Fancy:
                     {
-                        var u0 = Unit(a.Start, a.End);
-                        if (u0 == null) return;
-                        var u = u0.Value; var n = new Vector(-u.Y, u.X);
-                        Point Pt(double along, double side) => a.End - u * along + n * side;
-                        double head = Math.Min(len * 0.39, Math.Max(22, w * 17));
-                        double round = Math.Max(1.5, head * 0.055);
-                        double half = head * 0.47 - round / 2;
-                        double neck = head * 0.17 - round / 2;
-                        double tail = Math.Max(0.5, head * 0.02);
-                        double back = head - round / 2;
-                        var g = new StreamGeometry();
-                        using (var c = g.Open())
+                        double S = h * 0.46, j = h * 0.88, bh = h * 0.18;
+                        path = RoundedPolygon(new List<(Point, double)>
                         {
-                            c.BeginFigure(Pt(len - round / 2, tail), true, true);
-                            c.LineTo(Pt(back, Math.Max(tail, neck)), true, true);
-                            c.LineTo(Pt(back, half), true, true);
-                            c.LineTo(Pt(round * 0.6, 0), true, true);
-                            c.LineTo(Pt(back, -half), true, true);
-                            c.LineTo(Pt(back, -Math.Max(tail, neck)), true, true);
-                            c.LineTo(Pt(len - round / 2, -tail), true, true);
-                        }
-                        g.Freeze();
-                        dc.DrawGeometry(brush, new Pen(brush, round) { LineJoin = PenLineJoin.Round }, g);
+                            (P(0, 0), 0), (P(len - j, bh), 0), (P(len - h, S), 0), (P(len, 0), 0), (P(len - h, -S), 0), (P(len - j, -bh), 0),
+                        });
                         break;
                     }
-                case ArrowStyle.Curved:
+                case ArrowStyle.Double:
                     {
-                        var cp = a.Control ?? Annotation.DefaultControl(a.Start, a.End);
-                        var u = Unit(cp, a.End);
-                        if (u == null) return;
-                        var e = a.End - u.Value * L * 0.8;
-                        var g = new StreamGeometry();
-                        using (var c = g.Open())
+                        double B = h * 0.42, bh = h * 0.144, rc = h * 0.05;
+                        path = RoundedPolygon(new List<(Point, double)>
                         {
-                            c.BeginFigure(a.Start, false, false);
-                            c.QuadraticBezierTo(cp, e, true, true);
-                        }
-                        g.Freeze();
-                        dc.DrawGeometry(null, pen, g);
-                        dc.DrawGeometry(brush, thin, Head(a.End, u.Value, L, H));
+                            (P(0, 0), rc), (P(h, B), rc), (P(h, bh), 0), (P(len - h, bh), 0), (P(len - h, B), rc),
+                            (P(len, 0), rc), (P(len - h, -B), rc), (P(len - h, -bh), 0), (P(h, -bh), 0), (P(h, -B), rc),
+                        });
+                        break;
+                    }
+                default:
+                    {
+                        double B = h * 0.42, bh = h * 0.144, rc = h * 0.05, t = Math.Max(0.8, h * 0.05);
+                        path = RoundedPolygon(new List<(Point, double)>
+                        {
+                            (P(0, t), t), (P(len - h, bh), 0), (P(len - h, B), rc), (P(len, 0), rc), (P(len - h, -B), rc), (P(len - h, -bh), 0), (P(0, -t), t),
+                        });
                         break;
                     }
             }
+            dc.DrawGeometry(brush, null, path);
         }
 
         // ---------- Texto ----------
@@ -379,32 +560,54 @@ namespace CapturaDeL
             _ => new FontFamily("Segoe UI"),
         };
 
-        public static Size TextPadding(Annotation a) => ToolInfo.HasBox(a.TextStyle) ? new Size(a.FontSize * 0.38, a.FontSize * 0.16) : new Size(0, 0);
+        /// <summary>Mono y Caja redondeada: seminegrita; el resto, negrita.</summary>
+        public static FontWeight StrongWeight(TextStyle s) => s is TextStyle.Mono or TextStyle.MonoBox or TextStyle.RoundedBox ? FontWeights.SemiBold : FontWeights.Bold;
 
-        public static Color TextColor(Annotation a) => a.TextStyle switch
+        public static Size TextPadding(Annotation a)
         {
-            TextStyle.Outlined => Colors.White,
-            TextStyle.Box or TextStyle.MonoBox or TextStyle.RoundedBox => Theme.Contrast(a.Color),
-            _ => a.Color,
-        };
+            switch (a.TextStyle)
+            {
+                case TextStyle.Box: case TextStyle.MonoBox: return new Size(a.FontSize * 0.3, a.FontSize * 0.12);
+                case TextStyle.RoundedBox: return new Size(a.FontSize * 0.55, a.FontSize * 0.14);
+                case TextStyle.Outlined:
+                    double o = a.OutlineSize ?? 0.085;
+                    return new Size(a.FontSize * (o + 0.015), a.FontSize * Math.Max(0.08, o));
+                default: return new Size(0, 0);
+            }
+        }
+
+        /// <summary>El texto va siempre del color elegido (en Contorno, el contorno va aparte).</summary>
+        public static Color TextColor(Annotation a) => a.Color;
+
+        static bool IsLight(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255 > 0.82;
+
+        /// <summary>Fondo de las cajas: el elegido o un tinte muy claro del color del texto (Caja mono: blanco; texto claro: caja oscura).</summary>
+        public static Color BoxFill(Annotation a)
+        {
+            if (a.BoxColor.HasValue) return a.BoxColor.Value;
+            var c = a.Color;
+            if (IsLight(c)) return Color.FromRgb(33, 33, 33);
+            if (a.TextStyle == TextStyle.MonoBox) return Colors.White;
+            return Color.FromRgb((byte)(255 + (c.R - 255) * 0.07), (byte)(255 + (c.G - 255) * 0.07), (byte)(255 + (c.B - 255) * 0.07));
+        }
 
         public static FormattedText Formatted(Annotation a)
         {
             string text = string.IsNullOrEmpty(a.Text) ? " " : a.Text;
-            var tf = new Typeface(FamilyFor(a.TextStyle), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+            var tf = new Typeface(FamilyFor(a.TextStyle), FontStyles.Normal, StrongWeight(a.TextStyle), FontStretches.Normal);
             var ft = new FormattedText(text, Culture, FlowDirection.LeftToRight, tf, Math.Max(6, a.FontSize), new SolidColorBrush(TextColor(a)), 1.0);
             foreach (var s in a.Spans)
             {
                 int start = Math.Max(0, Math.Min(text.Length, s.Start));
                 int len = Math.Max(0, Math.Min(text.Length - start, s.Length));
                 if (len == 0) continue;
-                if (s.Bold.HasValue) ft.SetFontWeight(s.Bold.Value ? FontWeights.Bold : FontWeights.Normal, start, len);
+                if (s.Bold.HasValue) ft.SetFontWeight(s.Bold.Value ? StrongWeight(a.TextStyle) : FontWeights.Normal, start, len);
                 if (s.Italic.HasValue) ft.SetFontStyle(s.Italic.Value ? FontStyles.Italic : FontStyles.Normal, start, len);
                 var deco = new TextDecorationCollection();
                 if (s.Underline) foreach (var d in TextDecorations.Underline) deco.Add(d);
                 if (s.Strike) foreach (var d in TextDecorations.Strikethrough) deco.Add(d);
                 if (deco.Count > 0) ft.SetTextDecorations(deco, start, len);
-                if (!string.IsNullOrEmpty(s.Color) && a.TextStyle != TextStyle.Outlined) ft.SetForegroundBrush(new SolidColorBrush(Theme.FromHexString(s.Color)), start, len);
+                if (!string.IsNullOrEmpty(s.Color)) ft.SetForegroundBrush(new SolidColorBrush(Theme.FromHexString(s.Color)), start, len);
             }
             return ft;
         }
@@ -422,19 +625,23 @@ namespace CapturaDeL
             var r = new Rect(a.Start, size);
             if (ToolInfo.HasBox(a.TextStyle))
             {
-                double rad = a.TextStyle == TextStyle.RoundedBox ? size.Height / 2 : a.FontSize * 0.16;
-                dc.DrawRoundedRectangle(new SolidColorBrush(a.Color), null, r, rad, rad);
+                // Caja: esquinas suaves; Caja mono: rectas; Caja redondeada: cápsula (o lo que diga el deslizador).
+                double round = Math.Max(0, Math.Min(1, a.BoxRound ?? ToolInfo.DefaultBoxRound(a.TextStyle)));
+                double rad = round * size.Height / 2;
+                dc.DrawGeometry(new SolidColorBrush(BoxFill(a)), null, rad > 0 ? AppleRounded(r, rad) : new RectangleGeometry(r));
             }
             var p = TextPadding(a);
             var ft = Formatted(a);
             var origin = new Point(r.X + p.Width + 1, r.Y + p.Height);
             if (a.TextStyle == TextStyle.Outlined)
             {
+                // Contorno redondeado por fuera de las letras (blanco o el color elegido).
                 var geo = ft.BuildGeometry(origin);
-                dc.DrawGeometry(null, new Pen(new SolidColorBrush(a.Color), Math.Max(1.5, a.FontSize * 0.14)) { LineJoin = PenLineJoin.Round }, geo);
-                dc.DrawGeometry(Brushes.White, null, geo);
+                double rad = Math.Max(1, a.FontSize * (a.OutlineSize ?? 0.085));
+                var ob = new SolidColorBrush(a.BoxColor ?? Colors.White);
+                dc.DrawGeometry(ob, new Pen(ob, rad * 2) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
             }
-            else dc.DrawText(ft, origin);
+            dc.DrawText(ft, origin);
         }
 
         // ---------- Números ----------

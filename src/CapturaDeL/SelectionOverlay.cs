@@ -522,17 +522,7 @@ namespace CapturaDeL
             else
             {
                 dc.DrawRectangle(DimLight, null, full);
-                if (mode != SelectionMode.Scroll && Settings.Current.ShowTips)
-                {
-                    string hint = Hint();
-                    if (!string.IsNullOrEmpty(hint) && IsMouseOver)
-                    {
-                        var ft = Text(hint, 13, Brushes.White);
-                        var hp = new Point((ActualWidth - ft.Width) / 2, 40);
-                        dc.DrawRoundedRectangle(Theme.Brush(0x000000, 150), null, new Rect(hp.X - 14, hp.Y - 7, ft.Width + 28, ft.Height + 14), 14, 14);
-                        dc.DrawText(ft, hp);
-                    }
-                }
+                // Sin texto de ayuda arriba: la pantalla queda limpia al capturar (igual que en Mac).
             }
             bool inside = mouse.X >= 0 && mouse.Y >= 0 && mouse.X <= ActualWidth && mouse.Y <= ActualHeight;
             if (inside && drag != "move" && !(adjusting && drag == null))

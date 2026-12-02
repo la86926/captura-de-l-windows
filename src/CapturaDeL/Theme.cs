@@ -22,6 +22,7 @@ namespace CapturaDeL
         public static readonly Color Lilac = Hex(0xD983E0);
         public static readonly Color Cyan = Hex(0x66E8F8);
         public static readonly SolidColorBrush Accent = Brush(0x6A6FE6);
+        public static readonly Color AccentColor = Hex(0x6A6FE6);
         public static readonly SolidColorBrush AccentSoft = Brush(0xE9EAFB);
         public static readonly SolidColorBrush TextMain = Brush(0x1C1C1E);
         public static readonly SolidColorBrush TextSoft = Brush(0x6E6E73);
@@ -385,8 +386,8 @@ namespace CapturaDeL
             ["lock"] = "M6.5,11 H17.5 V20 H6.5 Z|M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11",
             ["unlock"] = "M6.5,11 H17.5 V20 H6.5 Z|M8.5,11 V8 A3.5,3.5 0 0 1 15.3,6.8",
             ["search"] = "M10.5,4.5 A6,6 0 1 1 10.49,4.5 Z|M15,15 L20,20",
-            ["arrowStd"] = "M6,18 L17.5,6.5|F:M19,5 L11.5,7.2 L16.8,12.5 Z",
-            ["arrowFancy"] = "F:M5,19.5 L6,18.5 L13,11.5 L11.2,9.7 L19.5,4.5 L14.3,12.8 L12.5,11 L5.5,20 Z",
+            ["arrowStd"] = "F:M4.2,19.1 L4.9,19.8 L15.3,11.9 L16.9,13.5 L20,4 L10.5,7.1 L12.1,8.7 Z",
+            ["arrowFancy"] = "F:M4,20 L13.6,12.4 L15.6,15.7 L20,4 L8.3,8.4 L11.6,10.4 Z",
             ["arrowCurved"] = "M5,18 Q6,7 17,7|M13.5,3.8 L17.3,7 L13.8,10.4",
             ["arrowDouble"] = "M7.5,16.5 L16.5,7.5|M5,19 V13 M5,19 H11|M19,5 V11 M19,5 H13",
             ["blurSecure"] = "M6.5,11 H17.5 V20 H6.5 Z|M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11",
@@ -401,10 +402,52 @@ namespace CapturaDeL
             ["openImage"] = "M5,5 H19 A1.5,1.5 0 0 1 20.5,6.5 V17.5 A1.5,1.5 0 0 1 19,19 H5 A1.5,1.5 0 0 1 3.5,17.5 V6.5 A1.5,1.5 0 0 1 5,5 Z|M3.5,16 L8.5,11 L12.5,15 L15.5,12 L20.5,16.5",
             ["fullscreenOut"] = "M4,9 V4 H9|M15,4 H20 V9|M20,15 V20 H15|M9,20 H4 V15",
             ["fit"] = "M4,9 V4 H9|M15,4 H20 V9|M20,15 V20 H15|M9,20 H4 V15",
+            ["polygon"] = "M12.00,3.80 L20.56,10.02 L17.29,20.08 L6.71,20.08 L3.44,10.02 Z",
+            ["star7"] = "M12.00,3.00 L14.13,8.19 L19.51,6.61 L16.78,11.51 L21.36,14.74 L15.83,15.66 L16.17,21.25 L12.00,17.50 L7.83,21.25 L8.17,15.66 L2.64,14.74 L7.22,11.51 L4.49,6.61 L9.87,8.19 Z",
+            ["star7Fill"] = "F:M12.00,3.00 L14.13,8.19 L19.51,6.61 L16.78,11.51 L21.36,14.74 L15.83,15.66 L16.17,21.25 L12.00,17.50 L7.83,21.25 L8.17,15.66 L2.64,14.74 L7.22,11.51 L4.49,6.61 L9.87,8.19 Z",
+            ["magnifier"] = "M10.5,4 A6.5,6.5 0 1 1 10.49,4 Z|M15.3,15.3 L20.5,20.5|M10.5,7.8 V13.2|M7.8,10.5 H13.2",
+            ["heart"] = "M12,20 C12,20 3.5,14.6 3.5,9 A4.3,4.3 0 0 1 12,7.3 A4.3,4.3 0 0 1 20.5,9 C20.5,14.6 12,20 12,20 Z",
+            ["heartFill"] = "F:M12,20 C12,20 3.5,14.6 3.5,9 A4.3,4.3 0 0 1 12,7.3 A4.3,4.3 0 0 1 20.5,9 C20.5,14.6 12,20 12,20 Z",
+            ["lockFill"] = "F:M6.5,11 H17.5 V20 H6.5 Z|M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11",
+            ["group"] = "M4,8 H14 V18 H4 Z|M10,4 H20 V14 H16",
+            ["ungroup"] = "M4,4 H11 V11 H4 Z|M13,13 H20 V20 H13 Z",
+            ["paintbrush"] = "M14.5,4 L20,9.5 L12,17.5 L6.5,12 Z|M6.5,12 C3.5,13 4,17 3.5,20.5 C7,20 11,20.5 12,17.5",
+            ["paintPaste"] = "F:M14.5,4 L20,9.5 L12,17.5 L6.5,12 Z|M6.5,12 C3.5,13 4,17 3.5,20.5 C7,20 11,20.5 12,17.5",
+            ["size"] = "M14,4 H20 V10|M20,4 L13,11|M10,20 H4 V14|M4,20 L11,13",
+            ["fill"] = "F:M12,3.5 A8.5,8.5 0 1 1 11.99,3.5 Z",
+            ["fillOff"] = "M12,3.5 A8.5,8.5 0 1 1 11.99,3.5 Z",
+            ["sides"] = "M12.00,3.80 L20.56,10.02 L17.29,20.08 L6.71,20.08 L3.44,10.02 Z",
+            ["starDepth"] = "M12,3 L14.6,9.2 L21,9.7 L16.1,13.9 L17.6,20.3 L12,16.8 Z|F:M12,3 L9.4,9.2 L3,9.7 L7.9,13.9 L6.4,20.3 L12,16.8 Z",
+            ["corner"] = "M5,19 V11 A6,6 0 0 1 11,5 H19",
+            ["contrast"] = "M12,3.5 A8.5,8.5 0 1 1 11.99,3.5 Z|F:M12,3.5 A8.5,8.5 0 0 0 12,20.5 Z",
+            ["textbox"] = "M4,5 H20 V19 H4 Z|M8,9 H16|M12,9 V16",
+            ["detach"] = "M14,4 H20 V10|M20,4 L14,10|M10,20 H4 V14|M4,20 L10,14",
+            ["attach"] = "M15,9 H9 V15|M9,9 L20,20|M4,4 L9,9",
+            ["showDesktop"] = "M3,4.5 H21 V16 H3 Z|M9,20 H15|M12,16 V20|M3,13 H21",
+            ["duplicate"] = "M8.5,8 H17.5 A1.5,1.5 0 0 1 19,9.5 V19 A1.5,1.5 0 0 1 17.5,20.5 H8.5 A1.5,1.5 0 0 1 7,19 V9.5 A1.5,1.5 0 0 1 8.5,8 Z|M5,16 V5 A1.5,1.5 0 0 1 6.5,3.5 H15|M13,11.5 V17|M10.25,14.25 H15.75",
+            ["toFront"] = "M4,8 H14 V18 H4 Z|F:M10,4 H20 V14 H10 Z",
+            ["toBack"] = "F:M4,8 H14 V18 H4 Z|M10,4 H20 V14 H14",
+            ["share"] = "M12,3.5 V14|M8,7.5 L12,3.5 L16,7.5|M7,10.5 H5.5 V20 H18.5 V10.5 H17",
+            ["textformat"] = "M4,18 L9,5 L14,18|M5.8,13.5 H12.2|M16,18 V11|M14,11 H19",
             ["grid"] = "M4,4 H10 V10 H4 Z|M14,4 H20 V10 H14 Z|M4,14 H10 V20 H4 Z|M14,14 H20 V20 H14 Z",
         };
 
         public static bool Has(string name) => Map.ContainsKey(name);
+
+        /// <summary>Geometría del ícono (24×24), para dibujarlo directamente (todas sus partes).</summary>
+        public static Geometry Geo(string name)
+        {
+            if (!Map.TryGetValue(name, out var data)) return null;
+            var g = new GeometryGroup();
+            foreach (var part in data.Split('|'))
+            {
+                string d = part;
+                if (d.StartsWith("F:") || d.StartsWith("D:")) d = d.Substring(2);
+                g.Children.Add(System.Windows.Media.Geometry.Parse(d));
+            }
+            g.Freeze();
+            return g;
+        }
 
         /// <summary>Ícono listo para poner en un botón.</summary>
         public static FrameworkElement Make(string name, double size = 18, Brush brush = null, double stroke = 1.8)
@@ -478,10 +521,17 @@ namespace CapturaDeL
             return b;
         }
 
-        public static void Tip(FrameworkElement e, string tip)
+        static readonly System.Text.RegularExpressions.Regex ShortcutAtEnd = new System.Text.RegularExpressions.Regex(@"\(([^()]{1,18})\)\s*$");
+
+        /// <summary>¿El globo termina con un atajo, como «Foco (H)» o «Deshacer (Ctrl+Z)»?</summary>
+        public static bool HasShortcut(string tip) => tip != null && ShortcutAtEnd.IsMatch(tip);
+
+        /// <summary>Globo de ayuda. Como en Mac: solo se muestran los de funciones con atajo, salvo con always.</summary>
+        public static void Tip(FrameworkElement e, string tip, bool always = false)
         {
             if (string.IsNullOrEmpty(tip)) return;
             if (!Settings.Current.ShowTips) return;
+            if (!always && !HasShortcut(tip)) return;
             e.ToolTip = tip;
             ToolTipService.SetInitialShowDelay(e, 80);
             ToolTipService.SetShowDuration(e, 6000);

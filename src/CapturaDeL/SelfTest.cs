@@ -161,6 +161,15 @@ namespace CapturaDeL
             rot.Rotation = 20;
             rot.Color = Theme.Hex(0x34C759);
             m.Annotations.Add(rot);
+            var poly = A(Tool.Polygon, 40, 420, 120, 500);
+            poly.Sides = 6; poly.Points = poly.PolygonVertices;
+            m.Annotations.Add(poly);
+            var star = A(Tool.Star, 130, 420, 210, 500);
+            star.Sides = 7; star.Filled = true; star.Color = Theme.Hex(0xFFD60A);
+            m.Annotations.Add(star);
+            var mag = A(Tool.Magnifier, 760, 430, 880, 550);
+            mag.Control = new Point(160, 120); mag.Zoom = 3;
+            m.Annotations.Add(mag);
             m.Notify();
         }
 
@@ -321,6 +330,71 @@ namespace CapturaDeL
                 return $"{n} anotaciones · fondo {bg.PixelWidth}×{bg.PixelHeight}";
             });
 
+            T("editor_nuevas_funciones", () =>
+            {
+                var m = new EditorModel(sample, 1);
+                AddAll(m);
+                int n = m.Annotations.Count;
+                // Selección de varios, grupos y bloqueo.
+                var a0 = m.Annotations[0]; var a1 = m.Annotations[2];
+                m.SelectOnly(a0.Id); m.ToggleInSelection(a1.Id);
+                Check(m.SelectionIds.Count == 2, "Ctrl+clic: dos elegidos");
+                m.GroupSelection();
+                Check(a0.GroupId != null && a0.GroupId == a1.GroupId, "agrupar");
+                m.SelectOnly(a0.Id);
+                Check(m.SelectionIds.Count == 2, "elegir uno elige su grupo");
+                var p0 = a1.Start; m.MoveSelected(10, 0);
+                Check(Math.Abs(m.Annotations.First(x => x.Id == a1.Id).Start.X - p0.X - 10) < 0.01, "el grupo se mueve junto");
+                m.UngroupSelection();
+                Check(a0.GroupId == null, "desagrupar");
+                m.ToggleLock(a0.Id);
+                Check(m.Annotations.First(x => x.Id == a0.Id).Locked, "bloquear");
+                m.ToggleLock(a0.Id);
+                // Copiar y pegar estilo.
+                var red = m.Annotations.First(x => x.Tool == Tool.Rect && x.Rotation == 0);
+                var green = m.Annotations.First(x => x.Tool == Tool.Rect && x.Rotation != 0);
+                m.SelectOnly(green.Id); m.CopyStyle();
+                m.SelectOnly(red.Id); m.PasteStyle();
+                Check(m.Annotations.First(x => x.Id == red.Id).Color == green.Color, "pegar estilo");
+                // Tamaño de las figuras.
+                var poly = m.Annotations.First(x => x.Tool == Tool.Polygon);
+                m.SelectOnly(poly.Id);
+                double before = m.ShapeSize;
+                m.SetShapeSize(before * 2);
+                Check(Math.Abs(m.ShapeSize - before * 2) < 1, "Tamaño del polígono");
+                // Favoritos con todo (ángulo, forma, relleno).
+                Settings.Current.Favorites.Clear();
+                m.SelectOnly(green.Id); m.SaveFavorite();
+                Check(Settings.Current.Favorites.Count == 1 && Settings.Current.Favorites[0].Template != null, "favorito guardado con el elemento");
+                m.SelectedId = null;
+                m.ApplyFavorite(Settings.Current.Favorites[0]);
+                var d = m.NewAnnotation(Tool.Rect, new Point(10, 10)); d.End = new Point(60, 60);
+                m.ApplyTemplate(d);
+                Check(Math.Abs(d.Rotation - green.Rotation) < 0.01, "lo nuevo sale con el ángulo del favorito");
+                Settings.Current.Favorites.Clear();
+                // Lupa y estrella dibujadas.
+                Imaging.Save(m.Export(), Path.Combine(shots, "07-editor-lupa-poligonos.png"));
+                // Recortar con espacio extra.
+                int w0 = m.Image.PixelWidth, h0 = m.Image.PixelHeight;
+                double rx = red.Start.X;
+                m.EnterCrop(); m.CropDraft = new Rect(-50, 0, w0 + 50, h0 + 80); m.ApplyCrop();
+                Check(m.Image.PixelWidth == w0 + 50 && m.Image.PixelHeight == h0 + 80, "espacio extra al recortar");
+                Check(Math.Abs(m.Annotations.First(x => x.Id == red.Id).Start.X - rx - 50) < 0.01, "las anotaciones se corren con el espacio");
+                m.Undo();
+                Check(m.Image.PixelWidth == w0, "deshacer el espacio extra");
+                // Imagen que se puede volver a editar.
+                string file = Path.Combine(dir, "proyecto.png");
+                Imaging.Save(m.Export(), file);
+                ProjectStore.Save(m, file);
+                var pd = ProjectStore.Load(file);
+                Check(pd != null && pd.Annotations.Count == n, "proyecto guardado con sus anotaciones");
+                var m2 = new EditorModel(sample, 1);
+                m2.Restore(pd);
+                Check(m2.Annotations.Count == n && m2.Annotations.Any(x => x.Tool == Tool.Magnifier), "vuelven las anotaciones editables");
+                Check(HistoryText.Normalize("Acción Ñandú") == "accion nandu", "búsqueda sin tildes");
+                return $"{n} anotaciones · grupos, bloqueo, estilo, tamaño, favoritos, espacio extra y proyectos";
+            });
+
             T("ventana_editor", () =>
             {
                 var w = EditorWindow.Open(sample, 1, true);
@@ -331,6 +405,19 @@ namespace CapturaDeL
                 Shot(w, "10-editor");
                 w.M.Tool = Tool.Text; w.M.SelectedId = null; w.M.NotifyOptions();
                 Shot(w, "11-editor-texto");
+                // Paleta del clic derecho (movible) sobre la estrella.
+                var star = w.M.Annotations.First(a => a.Tool == Tool.Star);
+                w.M.SelectOnly(star.Id); w.M.NotifyOptions();
+                var cv = (EditorCanvas)typeof(EditorWindow).GetField("canvas", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(w);
+                cv.ShowPalette(star, true, null);
+                App.Pump(400);
+                Check(QuickPalette.Current != null, "aparece la paleta del clic derecho");
+                Shot(QuickPalette.Current, "11b-paleta-estrella");
+                QuickPalette.CloseCurrent();
+                var mag = w.M.Annotations.First(a => a.Tool == Tool.Magnifier);
+                w.M.SelectOnly(mag.Id); w.M.NotifyOptions();
+                Shot(w, "11c-editor-lupa");
+                w.M.SelectedId = null; w.M.NotifyOptions();
                 w.M.EnterCrop();
                 Shot(w, "12-editor-recorte");
                 w.M.CancelCrop();

@@ -5,7 +5,7 @@ using System.Windows.Interop;
 
 namespace CapturaDeL
 {
-    public enum HotkeyAction { Area, Window, Fullscreen, Previous, Timer, Scrolling, Ocr, RecordVideo, RecordGif, History, DesktopIcons }
+    public enum HotkeyAction { Area, Window, Fullscreen, Previous, Timer, Scrolling, Ocr, RecordVideo, RecordGif, History, ShowDesktop, DesktopIcons }
 
     public static class HotkeyInfo
     {
@@ -21,6 +21,7 @@ namespace CapturaDeL
             HotkeyAction.RecordVideo => "Grabar pantalla",
             HotkeyAction.RecordGif => "Grabar GIF",
             HotkeyAction.History => "Historial de capturas",
+            HotkeyAction.ShowDesktop => "Mostrar el escritorio",
             HotkeyAction.DesktopIcons => "Ocultar íconos del escritorio",
             _ => a.ToString(),
         };
@@ -37,6 +38,7 @@ namespace CapturaDeL
             HotkeyAction.RecordVideo => "video",
             HotkeyAction.RecordGif => "gif",
             HotkeyAction.History => "history",
+            HotkeyAction.ShowDesktop => "showDesktop",
             HotkeyAction.DesktopIcons => "eyeSlash",
             _ => "more",
         };

@@ -15,8 +15,8 @@ namespace CapturaDeL
 
     public enum EditorKeyAction
     {
-        IncreaseSize, DecreaseSize, Background, Move, Crop, Draw, Highlighter, Line, Text, Arrow,
-        Counter, Ellipse, Redaction, Spotlight, Rect, FilledRect,
+        IncreaseSize, DecreaseSize, Background, Favorites, Move, Crop, Draw, Highlighter, Line, Text, Arrow,
+        Counter, Ellipse, Polygon, Star, Redaction, Spotlight, Magnifier, Rect,
     }
 
     /// <summary>Atajos de una sola tecla dentro de la ventana de anotaciones.</summary>
@@ -27,6 +27,7 @@ namespace CapturaDeL
             EditorKeyAction.IncreaseSize => "Aumentar el tamaño de la herramienta",
             EditorKeyAction.DecreaseSize => "Reducir el tamaño de la herramienta",
             EditorKeyAction.Background => "Herramienta de fondo",
+            EditorKeyAction.Favorites => "Favoritos",
             EditorKeyAction.Move => "Mover (seleccionar)",
             EditorKeyAction.Crop => "Recortar y redimensionar",
             EditorKeyAction.Draw => "Dibujar (lápiz)",
@@ -36,10 +37,12 @@ namespace CapturaDeL
             EditorKeyAction.Arrow => "Flecha",
             EditorKeyAction.Counter => "Números",
             EditorKeyAction.Ellipse => "Elipse",
+            EditorKeyAction.Polygon => "Polígono",
+            EditorKeyAction.Star => "Estrella",
             EditorKeyAction.Redaction => "Ocultar (pixelar)",
             EditorKeyAction.Spotlight => "Foco",
+            EditorKeyAction.Magnifier => "Lupa",
             EditorKeyAction.Rect => "Rectángulo",
-            EditorKeyAction.FilledRect => "Rectángulo relleno",
             _ => a.ToString(),
         };
 
@@ -48,6 +51,7 @@ namespace CapturaDeL
             EditorKeyAction.IncreaseSize => "plus",
             EditorKeyAction.DecreaseSize => "minus",
             EditorKeyAction.Background => "background",
+            EditorKeyAction.Favorites => "heart",
             EditorKeyAction.Crop => "crop",
             _ => ToolOf(a).HasValue ? ToolInfo.Icon(ToolOf(a).Value) : "more",
         };
@@ -62,10 +66,12 @@ namespace CapturaDeL
             EditorKeyAction.Arrow => Tool.Arrow,
             EditorKeyAction.Counter => Tool.Counter,
             EditorKeyAction.Ellipse => Tool.Ellipse,
+            EditorKeyAction.Polygon => Tool.Polygon,
+            EditorKeyAction.Star => Tool.Star,
             EditorKeyAction.Redaction => Tool.Pixelate,
             EditorKeyAction.Spotlight => Tool.Spotlight,
+            EditorKeyAction.Magnifier => Tool.Magnifier,
             EditorKeyAction.Rect => Tool.Rect,
-            EditorKeyAction.FilledRect => Tool.FilledRect,
             _ => null,
         };
 
@@ -89,6 +95,7 @@ namespace CapturaDeL
             EditorKeyAction.IncreaseSize => FromChar('¿', 0xBB, "+"),
             EditorKeyAction.DecreaseSize => FromChar('\'', 0xBD, "-"),
             EditorKeyAction.Background => new EditorKey('B', "B"),
+            EditorKeyAction.Favorites => new EditorKey('F', "F"),
             EditorKeyAction.Move => new EditorKey('V', "V"),
             EditorKeyAction.Crop => new EditorKey('K', "K"),
             EditorKeyAction.Draw => new EditorKey('D', "D"),
@@ -98,10 +105,12 @@ namespace CapturaDeL
             EditorKeyAction.Arrow => new EditorKey('A', "A"),
             EditorKeyAction.Counter => new EditorKey('C', "C"),
             EditorKeyAction.Ellipse => new EditorKey('E', "E"),
-            EditorKeyAction.Redaction => null,
+            EditorKeyAction.Polygon => new EditorKey('G', "G"),
+            EditorKeyAction.Star => new EditorKey('J', "J"),
+            EditorKeyAction.Redaction => new EditorKey('O', "O"),
             EditorKeyAction.Spotlight => new EditorKey('H', "H"),
+            EditorKeyAction.Magnifier => new EditorKey('Z', "Z"),
             EditorKeyAction.Rect => new EditorKey('R', "R"),
-            EditorKeyAction.FilledRect => new EditorKey('F', "F"),
             _ => null,
         };
 
