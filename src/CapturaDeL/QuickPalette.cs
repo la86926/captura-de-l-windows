@@ -213,6 +213,7 @@ namespace CapturaDeL
             {
                 body.Children.Add(Space(10));
                 body.Children.Add(AddColorButton());
+                body.Children.Add(EyedropperButton());
             }
             Sliders(a);
             if (a.CanScale && a.Tool != Tool.Magnifier)
@@ -265,6 +266,28 @@ namespace CapturaDeL
                 case Tool.Rect:
                 case Tool.FilledRect:
                     body.Children.Add(PaletteSlider("corner", "Esquinas", 0, 80, m.RectRadius, v => { EnsureSelected(); m.SetRectRadius(v); }));
+                    break;
+                case Tool.Stamp:
+                    {
+                        body.Children.Add(Space(10));
+                        var wrap = new WrapPanel { Width = InnerWidth };
+                        foreach (var g in Stamps.All)
+                        {
+                            var gg = g;
+                            bool on = a.Text == g;
+                            var img = new Image { Source = Stamps.Preview(g, Stamps.IsSymbol(g) ? a.Color : Colors.Black, 18), Width = 17, Height = 17 };
+                            var bt = new Button { Content = img, Width = 28, Height = 28, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, Style = Theme.Style("IconBtn"), Background = on ? Theme.AccentSoft : Theme.Brush(0x000000, 12) };
+                            bt.Click += (s, e) => { EnsureSelected(); m.SetStampGlyph(gg); Rebuild(); };
+                            Soft(bt);
+                            wrap.Children.Add(bt);
+                        }
+                        body.Children.Add(wrap);
+                        body.Children.Add(PaletteSlider("size", "Tamaño", 16, 240, m.StampSizePt, v => { EnsureSelected(); m.SetStampSize(v); }));
+                        break;
+                    }
+                case Tool.Counter:
+                    body.Children.Add(Space(10));
+                    body.Children.Add(ToggleRow(m.CounterArrows, "steps", "Paso a paso", () => { m.SetCounterArrows(!m.CounterArrows); Rebuild(); }));
                     break;
                 case Tool.Polygon:
                     body.Children.Add(PaletteSlider("polygon", "Lados", 3, 12, m.PolygonSides, v => { EnsureSelected(); m.SetPolygonSides(Math.Round(v)); }, true));
@@ -473,6 +496,30 @@ namespace CapturaDeL
                 var c = Color.FromRgb(dlg.Color.R, dlg.Color.G, dlg.Color.B);
                 if (targetBox) { m.AddCustomColor(c, false); m.SetTextBoxColor(c); }
                 else m.AddCustomColor(c, true);
+            };
+            return b;
+        }
+
+        /// <summary>Cuentagotas: el próximo clic en la captura toma su color y lo agrega a «Mis colores».</summary>
+        FrameworkElement EyedropperButton()
+        {
+            var dot = new Grid { Width = 20, Height = 20 };
+            dot.Children.Add(new Ellipse { Fill = Theme.AccentSoft });
+            var ic = Icons.Make("eyedropper", 12, Theme.Accent, 2); ic.HorizontalAlignment = HorizontalAlignment.Center; ic.VerticalAlignment = VerticalAlignment.Center;
+            dot.Children.Add(ic);
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(dot);
+            var t = UI.Text(EditorKeys.Tip("Cuentagotas", EditorKeyAction.Eyedropper), 12, FontWeights.Medium, Theme.Accent);
+            t.Margin = new Thickness(8, 0, 0, 0);
+            sp.Children.Add(t);
+            var b = new Button { Content = sp, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(0, 2, 0, 0) };
+            b.Template = FlatTemplate();
+            b.Click += (s, e) =>
+            {
+                EnsureSelected();
+                ClosePalette();
+                m.Eyedropping = true;
+                canvas.Focus();
             };
             return b;
         }

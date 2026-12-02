@@ -16,7 +16,7 @@ namespace CapturaDeL
     public enum EditorKeyAction
     {
         IncreaseSize, DecreaseSize, Background, Favorites, Move, Crop, Draw, Highlighter, Line, Text, Arrow,
-        Counter, Ellipse, Polygon, Star, Redaction, Spotlight, Magnifier, Rect,
+        Counter, Ellipse, Polygon, Star, Redaction, Spotlight, Magnifier, Rect, Stamp, Formula, TextGrab, Eyedropper,
     }
 
     /// <summary>Atajos de una sola tecla dentro de la ventana de anotaciones.</summary>
@@ -43,6 +43,10 @@ namespace CapturaDeL
             EditorKeyAction.Spotlight => "Foco",
             EditorKeyAction.Magnifier => "Lupa",
             EditorKeyAction.Rect => "Rectángulo",
+            EditorKeyAction.Stamp => "Sellos",
+            EditorKeyAction.Formula => "Fórmula (LaTeX)",
+            EditorKeyAction.TextGrab => "Copiar texto de la captura",
+            EditorKeyAction.Eyedropper => "Cuentagotas",
             _ => a.ToString(),
         };
 
@@ -53,6 +57,7 @@ namespace CapturaDeL
             EditorKeyAction.Background => "background",
             EditorKeyAction.Favorites => "heart",
             EditorKeyAction.Crop => "crop",
+            EditorKeyAction.Eyedropper => "eyedropper",
             _ => ToolOf(a).HasValue ? ToolInfo.Icon(ToolOf(a).Value) : "more",
         };
 
@@ -72,6 +77,9 @@ namespace CapturaDeL
             EditorKeyAction.Spotlight => Tool.Spotlight,
             EditorKeyAction.Magnifier => Tool.Magnifier,
             EditorKeyAction.Rect => Tool.Rect,
+            EditorKeyAction.Stamp => Tool.Stamp,
+            EditorKeyAction.Formula => Tool.Formula,
+            EditorKeyAction.TextGrab => Tool.TextGrab,
             _ => null,
         };
 
@@ -111,6 +119,10 @@ namespace CapturaDeL
             EditorKeyAction.Spotlight => new EditorKey('H', "H"),
             EditorKeyAction.Magnifier => new EditorKey('Z', "Z"),
             EditorKeyAction.Rect => new EditorKey('R', "R"),
+            EditorKeyAction.Stamp => new EditorKey('S', "S"),
+            EditorKeyAction.Formula => new EditorKey('X', "X"),
+            EditorKeyAction.TextGrab => new EditorKey('I', "I"),
+            EditorKeyAction.Eyedropper => new EditorKey('P', "P"),
             _ => null,
         };
 

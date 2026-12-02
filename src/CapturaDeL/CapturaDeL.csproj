@@ -30,6 +30,8 @@
   <ItemGroup>
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NAudio.Core" Version="2.2.1" />
+    <!-- Fórmulas en LaTeX: MathJax corre dentro de la app con este intérprete de JavaScript. -->
+    <PackageReference Include="Jint" Version="3.*" />
   </ItemGroup>
 
   <ItemGroup>

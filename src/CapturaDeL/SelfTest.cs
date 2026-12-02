@@ -449,6 +449,62 @@ namespace CapturaDeL
                 return $"{n} anotaciones · grupos, bloqueo, estilo, tamaño, favoritos, espacio extra y proyectos";
             });
 
+            T("editor_141_sellos_formulas", () =>
+            {
+                var m = new EditorModel(sample, 1);
+                // Fórmulas en LaTeX (MathJax dentro de la app).
+                var t0 = DateTime.Now;
+                var fs = Formula.GetNow("\\frac{x^2}{3}+\\sqrt{a}\\le\\lim_{x\\to 2}\\text{Área}");
+                double ms = (DateTime.Now - t0).TotalMilliseconds;
+                Check(fs != null, "MathJax cargó (" + (Formula.LastError ?? "ok") + ")");
+                Check(fs.Error == null && fs.Box.Width > 100 && !fs.Geometry.Bounds.IsEmpty, "la fórmula se convierte en trazos");
+                var bad = Formula.GetNow("\\frac{x");
+                Check(bad != null && bad.Error != null, "aviso cuando falta una llave: " + bad?.Error);
+                var fid = m.NewFormula(new Point(40, 30));
+                Check(m.SetFormula(fid, "\\frac{x^2-4}{x-2}", true) == null, "poner la fórmula");
+                var fa = m.Annotations.First(x => x.Id == fid);
+                Check(fa.Bounds().Width > 20 && fa.Bounds().Height > 20, "la fórmula tiene tamaño");
+                Check(m.SetFormula(fid, "\\frac{x", true) != null && fa.Text == "\\frac{x^2-4}{x-2}", "si está incompleta queda la última buena");
+                m.NewFormula(new Point(5, 5)); m.RemoveEmptyFormulas();
+                Check(m.Annotations.Count(x => x.Tool == Tool.Formula) == 1, "se quitan las fórmulas vacías");
+                // Sellos.
+                m.StampGlyph = "checkmark"; m.PlaceStamp(new Point(300, 80));
+                m.StampGlyph = "🤔"; m.PlaceStamp(new Point(380, 80));
+                m.StampGlyph = "exclamationmark.triangle.fill"; m.PlaceStamp(new Point(460, 80));
+                Check(m.Annotations.Count(x => x.Tool == Tool.Stamp) == 3, "sellos puestos");
+                var st = m.Annotations.First(x => x.Tool == Tool.Stamp);
+                Check(Math.Abs(st.Bounds().Width - Stamps.Side(st)) < 0.01 && st.Hits(st.Start, 2, false), "el sello se puede tocar");
+                // Globo de diálogo.
+                var tx = m.NewAnnotation(Tool.Text, new Point(60, 150)); tx.Text = "¡Mira aquí!";
+                m.Add(tx); m.SelectOnly(tx.Id); m.SetTextStyle(TextStyle.Bubble);
+                Check(tx.TextStyle == TextStyle.Bubble && tx.Control.HasValue, "globo con colita");
+                var tb = new Rect(tx.Start, EditorRender.TextSize(tx));
+                Check(EditorRender.BubbleTail(tb, 10, tx.Control.Value, tx.FontSize) != null, "la colita apunta afuera");
+                // Paso a paso.
+                for (int i = 0; i < 3; i++) m.Add(m.NewAnnotation(Tool.Counter, new Point(120 + i * 140, 260 + (i % 2) * 40)));
+                m.SetCounterArrows(true);
+                Imaging.Save(m.Export(), Path.Combine(shots, "08-sellos-formula-globo.png"));
+                // Cuentagotas.
+                int colors = m.CustomColors.Count;
+                var red0 = m.NewAnnotation(Tool.Rect, new Point(10, 10)); red0.End = new Point(60, 60); red0.Tool = Tool.FilledRect; red0.Color = Color.FromRgb(12, 200, 90);
+                m.Add(red0);
+                m.SampleColor(new Point(35, 35));
+                Check(Math.Abs(m.Color.R - 12) < 8 && Math.Abs(m.Color.G - 200) < 8 && Math.Abs(m.Color.B - 90) < 8, $"cuentagotas: toma el color ({Theme.ToHex(m.Color)})");
+                // Unir capturas.
+                int w0 = m.Image.PixelWidth, h0 = m.Image.PixelHeight;
+                m.Join(new List<BitmapSource> { m.Image }, true);
+                Check(m.Image.PixelWidth == w0 * 2 && m.Image.PixelHeight == h0, "unir al lado");
+                m.Undo();
+                m.Join(new List<BitmapSource> { m.Image, m.Image }, false);
+                Check(m.Image.PixelHeight == h0 * 3, "unir debajo (dos)");
+                m.Undo();
+                Check(m.Image.PixelWidth == w0 && m.Image.PixelHeight == h0, "deshacer la unión");
+                // El orden de la barra trae las herramientas nuevas junto a su vecina.
+                var ord = m.ToolOrder;
+                Check(ord.IndexOf(Tool.Formula) == ord.IndexOf(Tool.Text) + 1 && ord.Contains(Tool.TextGrab), "herramientas nuevas en la barra");
+                return $"fórmula en {ms:0} ms · sellos, globo, paso a paso, cuentagotas y unir";
+            });
+
             T("ventana_editor", () =>
             {
                 var w = EditorWindow.Open(sample, 1, true);

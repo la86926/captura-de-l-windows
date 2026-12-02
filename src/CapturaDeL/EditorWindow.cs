@@ -244,6 +244,8 @@ namespace CapturaDeL
             {
                 new PickItem("Desde un archivo…", "folder", false, InsertImageFromFile) { Check = false },
                 new PickItem("Pegar del portapapeles", "clipboard", false, () => { var img = Imaging.ImageFromClipboard(); if (img != null) M.InsertImage(img); }) { Check = false },
+                new PickItem("Unir capturas al lado…", "splitH", false, () => M.JoinImages(true, this)) { Check = false, Divider = true },
+                new PickItem("Unir capturas debajo…", "splitV", false, () => M.JoinImages(false, this)) { Check = false },
             }, 220);
             return b;
         }
@@ -619,10 +621,25 @@ namespace CapturaDeL
                         Add(ColorButton(true));
                         Add(Labeled("textbox", WideSlider(0.02, 0.2, M.TextOutline, v => M.SetTextOutline(v), 90)));
                     }
-                    Add(Picker(Face(UI.Text($"{(int)M.FontSizePt} pt", 12, FontWeights.Medium)), EditorModel.TextSizes
-                        .Select(s => new PickItem($"{(int)s} pt", null, (int)M.FontSizePt == (int)s, () => M.SetFontSize(s))).ToList(), 110));
+                    Add(TextSizePicker());
                     Add(TextFormatBar());
                     break;
+                case Tool.Formula:
+                    Add(ColorButton(false)); Add(TextSizePicker());
+                    break;
+                case Tool.Stamp:
+                    {
+                        Add(StampPicker()); Add(ColorButton(false));
+                        Add(Labeled("size", WideSlider(16, 240, M.StampSizePt, v => M.SetStampSize(v), 100)));
+                        break;
+                    }
+                case Tool.TextGrab:
+                    {
+                        var hint = UI.Text("Arrastra sobre el texto que quieres copiar", 12, FontWeights.Normal, Theme.TextSoft);
+                        hint.VerticalAlignment = VerticalAlignment.Center;
+                        Add(hint);
+                        break;
+                    }
                 case Tool.Pixelate:
                     options.Children.Add(StyleMenu(ToolInfo.Icon(M.BlurMode), Enum.GetValues(typeof(BlurMode)).Cast<BlurMode>()
                         .Select(s => new PickItem(ToolInfo.Title(s), ToolInfo.Icon(s), M.BlurMode == s, () => M.SetBlurMode(s))).ToList()));
@@ -682,6 +699,52 @@ namespace CapturaDeL
         }
 
         void Add(UIElement e) { if (e is FrameworkElement f) f.Margin = new Thickness(6, 0, 0, 0); options.Children.Add(e); }
+
+        Button TextSizePicker() => Picker(Face(UI.Text($"{(int)M.FontSizePt} pt", 12, FontWeights.Medium)), EditorModel.TextSizes
+            .Select(s => new PickItem($"{(int)s} pt", null, (int)M.FontSizePt == (int)s, () => M.SetFontSize(s))).ToList(), 110);
+
+        /// <summary>Cuentagotas: el próximo clic en la captura toma su color y lo agrega a «Mis colores».</summary>
+        void BeginEyedropper()
+        {
+            QuickPalette.CloseCurrent();
+            M.Eyedropping = true;
+            canvas.Focus();
+        }
+
+        /// <summary>Sello elegido en la barra; abre la cuadrícula de sellos.</summary>
+        Button StampPicker()
+        {
+            var face = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 8, 0) };
+            face.Children.Add(new Image { Source = Stamps.Preview(M.StampGlyph, Stamps.IsSymbol(M.StampGlyph) ? M.Color : Colors.Black, 16), Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center });
+            var chev = Icons.Make("chevronDown", 8, Theme.TextSoft, 2); chev.Margin = new Thickness(5, 0, 0, 0);
+            face.Children.Add(chev);
+            var b = Flat(face, double.NaN, 30, Theme.Brush(0x000000, 15));
+            b.Click += (s, e) =>
+            {
+                Popup pop = null;
+                var grid = StampGrid(g => { pop.IsOpen = false; M.SetStampGlyph(g); RebuildOptions(); });
+                pop = OpenPopup(b, new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(12), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = grid });
+            };
+            return b;
+        }
+
+        /// <summary>Cuadrícula de sellos (barra de arriba y paleta del clic derecho).</summary>
+        public FrameworkElement StampGrid(Action<string> pick, int columns = 5)
+        {
+            var wrap = new WrapPanel { Width = columns * 34 };
+            foreach (var g in Stamps.All)
+            {
+                var gg = g;
+                bool on = M.StampGlyph == g;
+                var img = new Image { Source = Stamps.Preview(g, Stamps.IsSymbol(g) ? M.Color : Colors.Black, 18), Width = 17, Height = 17 };
+                var bt = Flat(img, 28, 28, on ? Theme.AccentSoft : Theme.Brush(0x000000, 12), 7);
+                bt.Margin = new Thickness(0, 0, 6, 6);
+                bt.Click += (s, e) => pick(gg);
+                QuickPalette.Soft(bt);
+                wrap.Children.Add(bt);
+            }
+            return wrap;
+        }
 
         Button StyleMenu(string icon, List<PickItem> items)
         {
@@ -813,6 +876,20 @@ namespace CapturaDeL
                     if (box) { M.AddCustomColor(c, false); M.SetTextBoxColor(c); } else M.AddCustomColor(c, true);
                 };
                 sp.Children.Add(add);
+                // Cuentagotas: el próximo clic en la captura toma su color y lo agrega a «Mis colores».
+                var dropRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var dropIc = new Grid { Width = 20, Height = 20 };
+                dropIc.Children.Add(new Ellipse { Fill = Theme.AccentSoft });
+                var dpic = Icons.Make("eyedropper", 12, Theme.Accent, 2); dpic.HorizontalAlignment = HorizontalAlignment.Center; dpic.VerticalAlignment = VerticalAlignment.Center;
+                dropIc.Children.Add(dpic);
+                dropRow.Children.Add(dropIc);
+                var dt = UI.Text(EditorKeys.Tip("Cuentagotas", EditorKeyAction.Eyedropper), 12.5, FontWeights.Medium, Theme.Accent); dt.Margin = new Thickness(8, 0, 0, 0);
+                dropRow.Children.Add(dt);
+                var drop = Flat(dropRow, double.NaN, 26, null);
+                drop.HorizontalAlignment = HorizontalAlignment.Left;
+                drop.Margin = new Thickness(0, 4, 0, 0);
+                drop.Click += (s, e) => { pop.IsOpen = false; BeginEyedropper(); };
+                sp.Children.Add(drop);
                 return new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = sp };
             }
             pop = OpenPopup(target, Build());
@@ -888,6 +965,10 @@ namespace CapturaDeL
                 start.Children.Add(tb);
                 sp.Children.Add(start);
                 sp.Children.Add(new Border { Height = 1, Background = Theme.Line, Margin = new Thickness(0, 6, 0, 6) });
+                // Paso a paso: cada número se une con el siguiente con una flecha suave.
+                var steps = StepsToggle(() => { pop.IsOpen = false; });
+                sp.Children.Add(steps);
+                sp.Children.Add(new Border { Height = 1, Background = Theme.Line, Margin = new Thickness(0, 6, 0, 6) });
                 sp.Children.Add(UI.Text("Tamaño", 13));
                 var sizes = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
                 foreach (var (n, v) in new[] { ("Pequeño", 1.0), ("Mediano", 3.0), ("Grande", 5.0), ("Muy grande", 8.0) })
@@ -903,6 +984,26 @@ namespace CapturaDeL
                 sp.Children.Add(sizes);
                 pop = OpenPopup(b, new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = sp });
             };
+            return b;
+        }
+
+        /// <summary>Interruptor «Paso a paso» (flechas entre los números).</summary>
+        FrameworkElement StepsToggle(Action after)
+        {
+            var row = new DockPanel { Height = 30 };
+            var ic = Icons.Make("steps", 15, M.CounterArrows ? Theme.Accent : Theme.TextMain);
+            row.Children.Add(ic);
+            var sw = new Border { Width = 30, Height = 18, CornerRadius = new CornerRadius(9), Background = M.CounterArrows ? Theme.Accent : Theme.Brush(0x000000, 38), HorizontalAlignment = HorizontalAlignment.Right };
+            var knob = new Ellipse { Width = 14, Height = 14, Fill = Brushes.White, HorizontalAlignment = M.CounterArrows ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(2, 0, 2, 0), Effect = UI.Shadow(2, 0.2, 0.5) };
+            sw.Child = knob;
+            DockPanel.SetDock(sw, Dock.Right);
+            row.Children.Add(sw);
+            var t = UI.Text("Paso a paso", 13); t.Margin = new Thickness(8, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(t);
+            var b = Flat(row, double.NaN, 30, null, 7);
+            b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.Click += (s, e) => { M.SetCounterArrows(!M.CounterArrows); after?.Invoke(); };
             return b;
         }
 
@@ -1519,6 +1620,7 @@ namespace CapturaDeL
                     // Esc nunca cierra la ventana: primero cierra la paleta (la herramienta sigue activa);
                     // luego deja la herramienta y pasa a Seleccionar (V).
                     if (QuickPalette.Current != null) { QuickPalette.CloseCurrent(); }
+                    else if (M.Eyedropping) { M.Eyedropping = false; canvas.Cursor = Cursors.Arrow; }
                     else if (M.CropMode) { M.CancelCrop(); canvas.FitToWindow(); }
                     else if (M.Tool != Tool.Select) { SelectTool(Tool.Select); }
                     else if (M.SelectedId != null) { M.SetSelection(null, new HashSet<Guid>()); M.Notify(); RebuildTop(); RebuildLayers(); }
@@ -1546,6 +1648,7 @@ namespace CapturaDeL
                 case EditorKeyAction.Background: ToggleSidebar(); break;
                 case EditorKeyAction.Favorites: ToggleFavorites(); break;
                 case EditorKeyAction.Crop: ToggleCrop(); break;
+                case EditorKeyAction.Eyedropper: BeginEyedropper(); break;
                 default:
                     var t = EditorKeys.ToolOf(act.Value);
                     if (t.HasValue) SelectTool(t.Value);

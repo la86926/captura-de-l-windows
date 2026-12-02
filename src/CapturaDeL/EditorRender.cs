@@ -209,6 +209,12 @@ namespace CapturaDeL
             var ann = new ContainerVisual { Transform = new TranslateTransform(L.Origin.X, L.Origin.Y) };
             if (!m.HasBackground || m.CropMode) ann.Clip = new RectangleGeometry(m.CropMode ? new Rect(0, 0, m.Image.PixelWidth, m.Image.PixelHeight) : m.CanvasExtent);
             bool shadows = Settings.Current.ObjectShadow;
+            if (m.CounterArrows)
+            {
+                var links = new DrawingVisual();
+                using (var dc = links.RenderOpen()) CounterLinks(dc, m);
+                ann.Children.Add(links);
+            }
             foreach (var a in m.Annotations)
             {
                 if (a.Hidden || (hiddenId.HasValue && a.Id == hiddenId.Value)) continue;
@@ -225,7 +231,7 @@ namespace CapturaDeL
             return root;
         }
 
-        static bool HasShadow(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Counter or Tool.Pencil or Tool.Image;
+        static bool HasShadow(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Counter or Tool.Pencil or Tool.Image or Tool.Stamp or Tool.Formula;
 
         public static DrawingVisual AnnotationVisual(Annotation a, EditorModel m, bool shadows)
         {
@@ -356,6 +362,18 @@ namespace CapturaDeL
                 case Tool.Image:
                     if (a.Image != null) { dc.DrawRectangle(Brushes.White, null, a.Rect); dc.DrawImage(a.Image, a.Rect); }
                     break;
+                case Tool.Stamp:
+                    Stamps.Draw(dc, a); break;
+                case Tool.Formula:
+                    Formula.Draw(dc, a); break;
+                case Tool.TextGrab:
+                    {
+                        // Copiar texto: solo el área que se está eligiendo (no queda en la captura).
+                        var acc = Theme.AccentColor;
+                        var pen2 = new Pen(new SolidColorBrush(acc), Math.Max(1, 1.5 * m.Scale)) { DashStyle = new DashStyle(new double[] { 4, 2.7 }, 0) };
+                        dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(26, acc.R, acc.G, acc.B)), pen2, a.Rect);
+                        break;
+                    }
             }
             if (rot) dc.Pop();
         }
@@ -571,6 +589,7 @@ namespace CapturaDeL
             {
                 case TextStyle.Box: case TextStyle.MonoBox: return new Size(a.FontSize * 0.3, a.FontSize * 0.12);
                 case TextStyle.RoundedBox: return new Size(a.FontSize * 0.55, a.FontSize * 0.14);
+                case TextStyle.Bubble: return new Size(a.FontSize * 0.5, a.FontSize * 0.26);
                 case TextStyle.Outlined:
                     double o = a.OutlineSize ?? 0.085;
                     return new Size(a.FontSize * (o + 0.015), a.FontSize * Math.Max(0.08, o));
@@ -630,7 +649,14 @@ namespace CapturaDeL
                 // Caja: esquinas suaves; Caja mono: rectas; Caja redondeada: cápsula (o lo que diga el deslizador).
                 double round = Math.Max(0, Math.Min(1, a.BoxRound ?? ToolInfo.DefaultBoxRound(a.TextStyle)));
                 double rad = round * size.Height / 2;
-                dc.DrawGeometry(new SolidColorBrush(BoxFill(a)), null, rad > 0 ? AppleRounded(r, rad) : new RectangleGeometry(r));
+                Geometry box = rad > 0 ? AppleRounded(r, rad) : new RectangleGeometry(r);
+                if (a.TextStyle == TextStyle.Bubble && a.Control.HasValue)
+                {
+                    // La colita, del mismo color y en una sola pieza con la caja.
+                    var tail = BubbleTail(r, rad, a.Control.Value, a.FontSize);
+                    if (tail != null) box = new CombinedGeometry(GeometryCombineMode.Union, box, tail);
+                }
+                dc.DrawGeometry(new SolidColorBrush(BoxFill(a)), null, box);
             }
             var p = TextPadding(a);
             var ft = Formatted(a);
@@ -646,7 +672,82 @@ namespace CapturaDeL
             dc.DrawText(ft, origin);
         }
 
+        /// <summary>Colita del globo: un triángulo suave que sale del borde de la caja más cercano a la punta.</summary>
+        public static Geometry BubbleTail(Rect r, double radius, Point tip, double fontSize)
+        {
+            var big = r; big.Inflate(2, 2);
+            if (big.Contains(tip)) return null;
+            var c = new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+            double dx = tip.X - c.X, dy = tip.Y - c.Y;
+            double sx = dx == 0 ? double.PositiveInfinity : (r.Width / 2) / Math.Abs(dx);
+            double sy = dy == 0 ? double.PositiveInfinity : (r.Height / 2) / Math.Abs(dy);
+            double half = Math.Max(4, Math.Min(fontSize * 0.42, Math.Min(r.Width, r.Height) * 0.3));
+            double inset = Math.Max(1, radius * 0.3);
+            Point b1, b2;
+            if (sx < sy)
+            {
+                double x = dx > 0 ? r.Right - inset : r.Left + inset;
+                double y = Math.Min(Math.Max(c.Y + dy * sx, r.Top + radius + half), r.Bottom - radius - half);
+                if (r.Height < 2 * (radius + half)) y = c.Y;
+                b1 = new Point(x, y - half); b2 = new Point(x, y + half);
+            }
+            else
+            {
+                double y = dy > 0 ? r.Bottom - inset : r.Top + inset;
+                double x = Math.Min(Math.Max(c.X + dx * sy, r.Left + radius + half), r.Right - radius - half);
+                if (r.Width < 2 * (radius + half)) x = c.X;
+                b1 = new Point(x - half, y); b2 = new Point(x + half, y);
+            }
+            // Lados apenas curvados: se ve como un globo de diálogo, no como una flecha.
+            var bm = new Point((b1.X + b2.X) / 2, (b1.Y + b2.Y) / 2);
+            Point Ctrl(Point b) { var mid = new Point((b.X + tip.X) / 2, (b.Y + tip.Y) / 2); return new Point(mid.X + (bm.X - mid.X) * 0.18, mid.Y + (bm.Y - mid.Y) * 0.18); }
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
+            {
+                ctx.BeginFigure(b1, true, true);
+                ctx.QuadraticBezierTo(Ctrl(b1), tip, true, true);
+                ctx.QuadraticBezierTo(Ctrl(b2), b2, true, true);
+            }
+            g.Freeze();
+            return g;
+        }
+
         // ---------- Números ----------
+
+        /// <summary>Paso a paso: una flecha suave de cada número al siguiente (por debajo de los números).</summary>
+        static void CounterLinks(DrawingContext dc, EditorModel m)
+        {
+            var list = m.Annotations.Where(a => a.Tool == Tool.Counter && !a.Hidden).OrderBy(a => a.Number).ToList();
+            for (int k = 1; k < list.Count; k++)
+            {
+                var a = list[k - 1]; var b = list[k];
+                double ra = CounterSize(a).Height / 2, rb = CounterSize(b).Height / 2;
+                double dx = b.Start.X - a.Start.X, dy = b.Start.Y - a.Start.Y, d = Math.Sqrt(dx * dx + dy * dy);
+                if (d <= ra + rb + 6) continue;
+                double ux = dx / d, uy = dy / d;
+                double gap = Math.Max(3, ra * 0.25), bend = Math.Min(d * 0.18, 60 * m.Scale);
+                var mid = new Point((a.Start.X + b.Start.X) / 2 - uy * bend, (a.Start.Y + b.Start.Y) / 2 + ux * bend);
+                Point Toward(Point from, Point to, double dist) { double vx = to.X - from.X, vy = to.Y - from.Y, l = Math.Max(0.001, Math.Sqrt(vx * vx + vy * vy)); return new Point(from.X + vx / l * dist, from.Y + vy / l * dist); }
+                var p0 = Toward(a.Start, mid, ra + gap);
+                var p1 = Toward(b.Start, mid, rb + gap);
+                double w = Math.Max(2, CounterDiameter(a) * 0.07), head = w * 3.2;
+                double tx = p1.X - mid.X, ty = p1.Y - mid.Y, tl = Math.Max(0.001, Math.Sqrt(tx * tx + ty * ty));
+                tx /= tl; ty /= tl;
+                var shaftEnd = new Point(p1.X - tx * head * 0.8, p1.Y - ty * head * 0.8);
+                var brush = new SolidColorBrush(Color.FromArgb(230, a.Color.R, a.Color.G, a.Color.B));
+                var g = new StreamGeometry();
+                using (var c = g.Open()) { c.BeginFigure(p0, false, false); c.QuadraticBezierTo(mid, shaftEnd, true, true); }
+                dc.DrawGeometry(null, new Pen(brush, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, g);
+                var h = new StreamGeometry();
+                using (var c = h.Open())
+                {
+                    c.BeginFigure(p1, true, true);
+                    c.LineTo(new Point(p1.X - tx * head - ty * head * 0.55, p1.Y - ty * head + tx * head * 0.55), true, true);
+                    c.LineTo(new Point(p1.X - tx * head + ty * head * 0.55, p1.Y - ty * head - tx * head * 0.55), true, true);
+                }
+                dc.DrawGeometry(brush, null, h);
+            }
+        }
 
         public static double CounterDiameter(Annotation a) => Math.Max(20, a.Width * 5 + 30);
 

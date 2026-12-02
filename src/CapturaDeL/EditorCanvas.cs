@@ -75,6 +75,9 @@ namespace CapturaDeL
             Children.Add(sceneHost);
             Children.Add(overlayHost);
             m.Changed += Redraw;
+            Action formulaReady = () => Redraw();
+            Loaded += (s, e) => { CapturaDeL.Formula.Ready -= formulaReady; CapturaDeL.Formula.Ready += formulaReady; };
+            Unloaded += (s, e) => CapturaDeL.Formula.Ready -= formulaReady;
             SizeChanged += (s, e) => { if (Fit) FitToWindow(); else Redraw(); };
             Loaded += (s, e) => { FitToWindow(); Redraw(); };
             // Arrastrar una imagen (archivo o desde otra app) al lienzo la añade como capa.
@@ -334,7 +337,7 @@ namespace CapturaDeL
             foreach (var h in Handles(s))
             {
                 if (h.Key.StartsWith("lg:")) { DrawGhostDot(dc, ToScreen(h.Value)); continue; }
-                if (h.Key == "lmid" || h.Key.StartsWith("lp:")) { DrawGreenDot(dc, ToScreen(h.Value)); continue; }
+                if (h.Key == "lmid" || h.Key.StartsWith("lp:") || h.Key == "tip") { DrawGreenDot(dc, ToScreen(h.Value)); continue; }
                 bool round = h.Key is "start" or "end" || h.Key.StartsWith("v:");
                 Color? fill = h.Key == "control" ? Theme.Hex(0xFF9F6E) : h.Key == "src" ? Theme.AccentColor : (Color?)null;
                 DrawHandle(dc, ToScreen(h.Value), !round && h.Key != "src", fill);
@@ -441,7 +444,15 @@ namespace CapturaDeL
                     if (a.IsCurved) Add("control", a.CurveMid);
                     break;
                 case Tool.Text:
-                    { var b = a.Bounds(); Add("font", b.BottomRight); break; }
+                case Tool.Formula:
+                    {
+                        var b = a.Bounds(); Add("font", b.BottomRight);
+                        // Globo: la punta de su colita es un punto verde que se mueve.
+                        if (a.Tool == Tool.Text && a.TextStyle == TextStyle.Bubble && a.Control.HasValue) Add("tip", a.Control.Value);
+                        break;
+                    }
+                case Tool.Stamp:
+                    { var b = a.Bounds(); Add("stampSize", b.BottomRight); break; }
                 case Tool.Counter:
                     { double r = EditorRender.CounterDiameter(a) / 2 * 0.7071; Add("counter", new Point(a.Start.X + r, a.Start.Y + r)); break; }
                 case Tool.Pencil:
@@ -622,6 +633,16 @@ namespace CapturaDeL
             }
             if (e.ChangedButton != MouseButton.Left) return;
             if (editing != null) { CommitText(); return; }
+            // Cuentagotas: este clic toma el color.
+            if (m.Eyedropping)
+            {
+                m.SampleColor(downImg);
+                Cursor = Cursors.Arrow;
+                SelectionChanged?.Invoke();
+                Redraw();
+                return;
+            }
+            m.RemoveEmptyFormulas();
 
             if (m.CropMode)
             {
@@ -635,6 +656,7 @@ namespace CapturaDeL
             {
                 var hitText = HitTest(downImg);
                 if (hitText != null && hitText.Tool == Tool.Text) { BeginTextEdit(hitText, false); return; }
+                if (hitText != null && hitText.Tool == Tool.Formula) { EditFormula(hitText, false); return; }
             }
 
             var handle = ctrl ? null : HandleAtScreen(p);
@@ -698,6 +720,21 @@ namespace CapturaDeL
                 BeginTextEdit(a, true);
                 return;
             }
+            if (m.Tool == Tool.Stamp)
+            {
+                m.PlaceStamp(downImg);
+                m.Select(m.SelectedId);
+                SelectionChanged?.Invoke();
+                Redraw();
+                return;
+            }
+            if (m.Tool == Tool.Formula)
+            {
+                var fid = m.NewFormula(downImg);
+                var fa = m.Annotations.FirstOrDefault(q => q.Id == fid);
+                if (fa != null) EditFormula(fa, true);
+                return;
+            }
             if (m.Tool == Tool.Counter)
             {
                 var a = m.NewAnnotation(Tool.Counter, downImg);
@@ -722,8 +759,10 @@ namespace CapturaDeL
                 Cursor = h switch
                 {
                     "rotate" => Cursors.Hand,
-                    "start" or "end" or "control" or "src" or "font" or "counter" or "lmid" => Cursors.SizeAll,
-                    var lk when lk.StartsWith("lp:") || lk.StartsWith("lg:") => Cursors.SizeAll,
+                    // Puntos que se mueven (el lugar de la lupa, la colita del globo, los puntos verdes): la mano.
+                    "src" or "tip" or "lmid" => Cursors.Hand,
+                    var lk when lk.StartsWith("lp:") || lk.StartsWith("lg:") => Cursors.Hand,
+                    "start" or "end" or "control" or "font" or "counter" or "stampSize" => Cursors.SizeAll,
                     "resize:l" or "resize:r" or "crop:l" or "crop:r" => Cursors.SizeWE,
                     "resize:t" or "resize:b" or "crop:t" or "crop:b" => Cursors.SizeNS,
                     "resize:lt" or "resize:rb" or "crop:lt" or "crop:rb" => Cursors.SizeNWSE,
@@ -731,6 +770,7 @@ namespace CapturaDeL
                     "crop:move" => Cursors.SizeAll,
                     "crop:new" => Cursors.Cross,
                     _ when h != null && h.StartsWith("v:") => Cursors.Cross,
+                    _ when m.Eyedropping && InEditArea(p) => EyedropperCursor,
                     _ => !InEditArea(p) ? Cursors.Arrow : (HitTest(ToImage(p)) != null ? Cursors.SizeAll : m.Tool == Tool.Select ? Cursors.Arrow : (m.Tool == Tool.Text ? Cursors.IBeam : Cursors.Cross)),
                 };
                 return;
@@ -810,6 +850,15 @@ namespace CapturaDeL
                         var pts = orig.Points.ToList();
                         pts.Insert(k, orig.ToLocal(img));
                         s.Points = pts;
+                        break;
+                    }
+                case "tip":
+                    { var s = m.Selected; if (s != null) s.Control = orig.ToLocal(img); break; }   // la punta de la colita del globo
+                case "stampSize":
+                    {
+                        var s = m.Selected; if (s == null) break;
+                        double half = Math.Max(Math.Abs(img.X - orig.Start.X), Math.Abs(img.Y - orig.Start.Y));
+                        s.FontSize = Math.Min(800 * m.Scale, Math.Max(8, half * 2 / 1.15));
                         break;
                     }
                 case "font":
@@ -908,6 +957,15 @@ namespace CapturaDeL
             lastCropScreen = null;
             guides.Clear();
             m.FrozenExtent = null;
+            if (d == "draw" && draft != null && draft.Tool == Tool.TextGrab)
+            {
+                // Copiar texto: no queda nada dibujado, solo se copia lo que se lee en el área.
+                var r = draft.Rect;
+                draft = null;
+                m.CopyText(r);
+                Redraw();
+                return;
+            }
             if (d == "draw" && draft != null)
             {
                 var a = draft;
@@ -967,7 +1025,7 @@ namespace CapturaDeL
                     }
                 }
             }
-            else if ((d == "move" || d.StartsWith("resize") || d.StartsWith("v:") || d.StartsWith("lp:") || d.StartsWith("lg:") || d is "rotate" or "start" or "end" or "control" or "src" or "font" or "counter" or "lmid") && !moved)
+            else if ((d == "move" || d.StartsWith("resize") || d.StartsWith("v:") || d.StartsWith("lp:") || d.StartsWith("lg:") || d is "rotate" or "start" or "end" or "control" or "src" or "font" or "counter" or "lmid" or "tip" or "stampSize") && !moved)
             {
                 // Solo un clic: se descarta el punto de deshacer vacío.
                 m.DiscardUndo();
@@ -977,7 +1035,7 @@ namespace CapturaDeL
                 var s = m.Selected;
                 if (s != null && !(s.Tool is Tool.Pencil or Tool.Highlighter)) { var r = s.Rect; s.Start = r.TopLeft; s.End = r.BottomRight; }
             }
-            if (d.StartsWith("resize") || d.StartsWith("v:") || d is "font" or "counter") m.ResyncSelection();   // el «Tamaño» sigue a la figura
+            if (d.StartsWith("resize") || d.StartsWith("v:") || d is "font" or "counter" or "stampSize") m.ResyncSelection();   // el «Tamaño» sigue a la figura
             m.Notify();
             ViewChanged?.Invoke();
         }
@@ -1178,6 +1236,60 @@ namespace CapturaDeL
         }
 
         public void RaiseSelectionChanged() { SelectionChanged?.Invoke(); Redraw(); }
+
+        /// <summary>Abre el cuadrito para escribir la fórmula (se ve en la captura mientras se escribe).</summary>
+        public void EditFormula(Annotation a, bool isNew)
+        {
+            if (!isNew) m.PushUndo();
+            m.SelectOnly(a.Id);
+            SelectionChanged?.Invoke();
+            Redraw();
+            var b = ScreenRect(SnapBox(a));
+            var anchor = new Rect(PointToScreen(b.TopLeft), PointToScreen(b.BottomRight));
+            FormulaEditor.Show(Window.GetWindow(this), m, this, a.Id, anchor);
+        }
+
+        /// <summary>Cuentagotas: la punta del gotero es el punto que toma el color.</summary>
+        static Cursor eyedropperCursor;
+        static Cursor EyedropperCursor => eyedropperCursor ??= MakeEyedropperCursor();
+
+        static Cursor MakeEyedropperCursor()
+        {
+            try
+            {
+                const int S = 32;
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.PushTransform(new MatrixTransform(1.1, 0, 0, 1.1, 1, 4));
+                    var parts = Icons.Parts("eyedropper");
+                    foreach (var (geo, _) in parts) dc.DrawGeometry(null, new Pen(Brushes.White, 4.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, geo);
+                    foreach (var (geo, _) in parts) dc.DrawGeometry(null, new Pen(Brushes.Black, 1.9) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, geo);
+                    dc.Pop();
+                }
+                var bmp = new RenderTargetBitmap(S, S, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(dv);
+                // Archivo .cur en memoria (32 bits con transparencia) con el punto caliente en la punta del gotero.
+                var bgra = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
+                var px = new byte[S * S * 4];
+                bgra.CopyPixels(px, S * 4, 0);
+                var ms = new System.IO.MemoryStream();
+                var w = new System.IO.BinaryWriter(ms);
+                w.Write((short)0); w.Write((short)2); w.Write((short)1);                 // ICONDIR: cursor, 1 imagen
+                w.Write((byte)S); w.Write((byte)S); w.Write((byte)0); w.Write((byte)0);
+                w.Write((short)7); w.Write((short)25);                                    // punto caliente
+                int dataLen = 40 + S * S * 4 + S * 4;
+                w.Write(dataLen); w.Write(22);
+                w.Write(40); w.Write(S); w.Write(S * 2); w.Write((short)1); w.Write((short)32);   // BITMAPINFOHEADER
+                w.Write(0); w.Write(0); w.Write(0); w.Write(0); w.Write(0); w.Write(0);
+                for (int row = S - 1; row >= 0; row--) w.Write(px, row * S * 4, S * 4);        // de abajo hacia arriba
+                w.Write(new byte[S * 4]);                                                   // máscara AND (vacía)
+                w.Flush();
+                ms.Position = 0;
+                return new Cursor(ms);
+            }
+            catch { return Cursors.Cross; }
+        }
 
         // ---------- Texto ----------
 

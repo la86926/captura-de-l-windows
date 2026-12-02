@@ -1,0 +1,4 @@
+Emojis de los Sellos: Twemoji (https://github.com/jdecked/twemoji)
+Copyright 2019 Twitter, Inc y otros colaboradores. Licencia CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+
+Fórmulas: MathJax 3 (https://www.mathjax.org), licencia Apache 2.0.

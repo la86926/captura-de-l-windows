@@ -8,9 +8,9 @@ using System.Windows.Media.Imaging;
 
 namespace CapturaDeL
 {
-    public enum Tool { Select, Rect, FilledRect, Ellipse, Polygon, Star, Line, Arrow, Text, Pixelate, Spotlight, Magnifier, Counter, Pencil, Highlighter, Image }
+    public enum Tool { Select, Rect, FilledRect, Ellipse, Polygon, Star, Line, Arrow, Text, Pixelate, Spotlight, Magnifier, Counter, Pencil, Highlighter, Image, Stamp, Formula, TextGrab }
     public enum ArrowStyle { Standard, Fancy, Curved, Double }
-    public enum TextStyle { Standard, Rounded, Outlined, Mono, Box, MonoBox, RoundedBox }
+    public enum TextStyle { Standard, Rounded, Outlined, Mono, Box, MonoBox, RoundedBox, Bubble }
     public enum BlurMode { Pixelate, Secure, Smooth, Blackout }
     public enum SpotShape { Rounded, Rect, Ellipse }
     public enum CounterStyle { Numbers, Upper, Roman, Lower }
@@ -21,14 +21,15 @@ namespace CapturaDeL
     public static class ToolInfo
     {
         /// <summary>Herramientas de la barra (igual que en Mac). El rectángulo relleno se elige con «Relleno».</summary>
-        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Ellipse, Tool.Rect, Tool.Polygon, Tool.Star, Tool.Line, Tool.Arrow, Tool.Text, Tool.Pixelate, Tool.Spotlight, Tool.Magnifier, Tool.Counter, Tool.Pencil, Tool.Highlighter };
+        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Ellipse, Tool.Rect, Tool.Polygon, Tool.Star, Tool.Line, Tool.Arrow, Tool.Text, Tool.Formula, Tool.Stamp, Tool.Pixelate, Tool.Spotlight, Tool.Magnifier, Tool.Counter, Tool.Pencil, Tool.Highlighter, Tool.TextGrab };
 
         public static string Title(Tool t) => t switch
         {
             Tool.Select => "Mover", Tool.Rect => "Rectángulo", Tool.FilledRect => "Rectángulo",
             Tool.Ellipse => "Elipse", Tool.Polygon => "Polígono", Tool.Star => "Estrella", Tool.Line => "Línea", Tool.Arrow => "Flecha", Tool.Text => "Texto",
             Tool.Pixelate => "Ocultar", Tool.Spotlight => "Foco", Tool.Magnifier => "Lupa", Tool.Counter => "Números", Tool.Pencil => "Dibujar",
-            Tool.Highlighter => "Resaltador", Tool.Image => "Imagen", _ => t.ToString(),
+            Tool.Highlighter => "Resaltador", Tool.Image => "Imagen",
+            Tool.Stamp => "Sellos", Tool.Formula => "Fórmula", Tool.TextGrab => "Copiar texto", _ => t.ToString(),
         };
 
         public static string Icon(Tool t) => t switch
@@ -37,11 +38,12 @@ namespace CapturaDeL
             Tool.Polygon => "polygon", Tool.Star => "star7", Tool.Magnifier => "magnifier",
             Tool.Line => "line", Tool.Arrow => "arrow", Tool.Text => "text", Tool.Pixelate => "pixelate",
             Tool.Spotlight => "spotlight", Tool.Counter => "counter", Tool.Pencil => "pencil", Tool.Highlighter => "highlighter",
+            Tool.Stamp => "stamp", Tool.Formula => "formula", Tool.TextGrab => "textGrab",
             _ => "image",
         };
 
         public static bool UsesWidth(Tool t) => t is Tool.Rect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Arrow or Tool.Pencil or Tool.Highlighter or Tool.Counter or Tool.Magnifier;
-        public static bool UsesColor(Tool t) => !(t is Tool.Select or Tool.Pixelate or Tool.Spotlight or Tool.Image);
+        public static bool UsesColor(Tool t) => !(t is Tool.Select or Tool.Pixelate or Tool.Spotlight or Tool.Image or Tool.TextGrab);
         public static bool CanFill(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star;
 
         public static string Title(ArrowStyle s) => s switch { ArrowStyle.Fancy => "Elegante", ArrowStyle.Curved => "Curva", ArrowStyle.Double => "Doble", _ => "Normal" };
@@ -49,13 +51,13 @@ namespace CapturaDeL
         public static string Title(TextStyle s) => s switch
         {
             TextStyle.Rounded => "Redondeado", TextStyle.Outlined => "Contorno", TextStyle.Mono => "Mono",
-            TextStyle.Box => "Caja", TextStyle.MonoBox => "Caja mono", TextStyle.RoundedBox => "Caja redondeada", _ => "Normal",
+            TextStyle.Box => "Caja", TextStyle.MonoBox => "Caja mono", TextStyle.RoundedBox => "Caja redondeada", TextStyle.Bubble => "Globo", _ => "Normal",
         };
-        public static bool HasBox(TextStyle s) => s is TextStyle.Box or TextStyle.MonoBox or TextStyle.RoundedBox;
+        public static bool HasBox(TextStyle s) => s is TextStyle.Box or TextStyle.MonoBox or TextStyle.RoundedBox or TextStyle.Bubble;
         /// <summary>Estilos con un color «de fondo» propio: las cajas y el contorno.</summary>
         public static bool HasBackdrop(TextStyle s) => HasBox(s) || s == TextStyle.Outlined;
         /// <summary>Redondeo por defecto de la caja (0 = rectas, 1 = cápsula).</summary>
-        public static double DefaultBoxRound(TextStyle s) => s switch { TextStyle.MonoBox => 0, TextStyle.RoundedBox => 1, _ => 0.4 };
+        public static double DefaultBoxRound(TextStyle s) => s switch { TextStyle.MonoBox => 0, TextStyle.RoundedBox => 1, TextStyle.Bubble => 0.55, _ => 0.4 };
         public static string Title(BlurMode m) => m switch { BlurMode.Secure => "Desenfoque seguro", BlurMode.Smooth => "Desenfoque suave", BlurMode.Blackout => "Tapar en negro", _ => "Pixelar" };
         public static string Icon(BlurMode m) => m switch { BlurMode.Secure => "blurSecure", BlurMode.Smooth => "blurSmooth", BlurMode.Blackout => "blackout", _ => "pixelate" };
         public static string Title(SpotShape s) => s switch { SpotShape.Rect => "Rectángulo", SpotShape.Ellipse => "Elipse", _ => "Rectángulo redondeado" };
@@ -296,7 +298,7 @@ namespace CapturaDeL
                 {
                     case Tool.Pencil: case Tool.Highlighter: return PointsBounds;
                     case Tool.Polygon: case Tool.Star: return PolygonBounds;
-                    case Tool.Text: case Tool.Counter: return Bounds();
+                    case Tool.Text: case Tool.Counter: case Tool.Stamp: case Tool.Formula: return Bounds();
                     case Tool.Arrow when IsCurved: return Bounds();
                     default: return Rect;
                 }
@@ -335,6 +337,8 @@ namespace CapturaDeL
                 case Tool.Highlighter:
                     { var b = PointsBounds; b.Inflate(Width * 2, Width * 2); return b; }
                 case Tool.Text: return new Rect(Start, EditorRender.TextSize(this));
+                case Tool.Stamp: return Stamps.Bounds(this);
+                case Tool.Formula: return new Rect(Start, CapturaDeL.Formula.Size(this));
                 case Tool.Counter:
                     { var s = EditorRender.CounterSize(this); return new Rect(Start.X - s.Width / 2, Start.Y - s.Height / 2, s.Width, s.Height); }
                 case Tool.Arrow when IsCurved:
@@ -595,7 +599,139 @@ namespace CapturaDeL
                 case Tool.Star: StarPoints = a.Sides; StarRatio = a.StarRatio; break;
                 case Tool.Counter: CounterStyle = a.CounterStyle; break;
                 case Tool.Magnifier: MagnifierZoom = a.Zoom; MagnifierShape = a.SpotShape; MagnifierDetached = a.Control != null; break;
+                case Tool.Stamp: StampGlyph = a.Text; StampSizePt = Math.Round(a.FontSize / Scale); break;
+                case Tool.Formula: FontSizePt = Math.Round(a.FontSize / Scale); break;
             }
+        }
+
+        /// <summary>Donde apunta la colita de un globo nuevo: abajo, hacia la izquierda de la caja.</summary>
+        public static Point DefaultBubbleTip(Annotation a)
+        {
+            var s = EditorRender.TextSize(a);
+            return new Point(a.Start.X + s.Width * 0.22, a.Start.Y + s.Height + Math.Max(24, a.FontSize * 1.1));
+        }
+
+        // ---------- Sellos ----------
+
+        public void PlaceStamp(Point p)
+        {
+            var a = NewAnnotation(Tool.Stamp, p);
+            a.Text = StampGlyph;
+            a.FontSize = StampSizePt * Scale;
+            Add(a);
+            SelectedId = a.Id;
+        }
+
+        // ---------- Fórmulas ----------
+
+        public Guid NewFormula(Point p)
+        {
+            var a = NewAnnotation(Tool.Formula, p);
+            a.Text = "";
+            Add(a);
+            SelectedId = a.Id;
+            CapturaDeL.Formula.Warm();
+            return a.Id;
+        }
+
+        /// <summary>Mientras se escribe: solo se pone si MathJax la entiende (si no, queda la última buena). Devuelve el aviso.</summary>
+        public string SetFormula(Guid id, string tex, bool wait = false)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null) return null;
+            var t = (tex ?? "").Trim();
+            if (t.Length == 0) { a.Text = ""; Changed?.Invoke(); return null; }
+            var s = wait ? CapturaDeL.Formula.GetNow(t) : CapturaDeL.Formula.Get(t);
+            if (s == null) { a.Text = t; Changed?.Invoke(); return null; }   // se está preparando: se verá enseguida
+            if (s.Error != null) return s.Error;
+            a.Text = t;
+            Changed?.Invoke();
+            return null;
+        }
+
+        /// <summary>Fórmulas que se crearon y quedaron sin escribir: se quitan.</summary>
+        public void RemoveEmptyFormulas()
+        {
+            if (Annotations.RemoveAll(a => a.Tool == Tool.Formula && string.IsNullOrWhiteSpace(a.Text)) > 0) Changed?.Invoke();
+        }
+
+        // ---------- Copiar texto de la captura ----------
+
+        public async void CopyText(Rect r)
+        {
+            var area = Rect.Intersect(r, FullRect);
+            if (area.IsEmpty || area.Width < 4 || area.Height < 4) return;
+            var ir = Imaging.Clamp(new Int32Rect((int)Math.Floor(area.X), (int)Math.Floor(area.Y), (int)Math.Ceiling(area.Width), (int)Math.Ceiling(area.Height)), Image.PixelWidth, Image.PixelHeight);
+            var part = new CroppedBitmap(Image, ir);
+            part.Freeze();
+            string text = ((await Ocr.Recognize(part)) ?? "").Trim();
+            if (text.Length == 0) { HUD.Toast("No encontré texto ahí", "textGrab"); return; }
+            try { System.Windows.Clipboard.SetText(text); } catch { }
+            HUD.Toast("Texto copiado", "copy");
+        }
+
+        // ---------- Cuentagotas ----------
+
+        /// <summary>Toma el color del punto (tal como se ve, con anotaciones) y lo agrega a «Mis colores».</summary>
+        public void SampleColor(Point p)
+        {
+            Eyedropping = false;
+            var img = Export();
+            var L = Layout();
+            int x = (int)Math.Floor(p.X + L.Origin.X), y = (int)Math.Floor(p.Y + L.Origin.Y);
+            if (x < 0 || y < 0 || x >= img.PixelWidth || y >= img.PixelHeight) { NotifyOptions(); return; }
+            var px = new byte[4];
+            var conv = new FormatConvertedBitmap(new CroppedBitmap(img, new Int32Rect(x, y, 1, 1)), PixelFormats.Bgra32, null, 0);
+            conv.CopyPixels(px, 4, 0);
+            AddCustomColor(Color.FromRgb(px[2], px[1], px[0]), true);
+            HUD.Toast("Color agregado a «Mis colores»", "eyedropper");
+        }
+
+        // ---------- Unir capturas ----------
+
+        /// <summary>Pone otras capturas al lado (o debajo) de esta, en una sola imagen.</summary>
+        public void JoinImages(bool horizontal, Window owner)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = horizontal ? "Elige las capturas que irán al lado" : "Elige las capturas que irán debajo",
+                Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp",
+                Multiselect = true,
+                InitialDirectory = Settings.Current.SaveFolder,
+            };
+            if (dlg.ShowDialog(owner) != true) return;
+            var imgs = dlg.FileNames.Select(f => { try { return Imaging.Load(f); } catch { return null; } }).Where(i => i != null).ToList();
+            if (imgs.Count > 0) Join(imgs, horizontal);
+        }
+
+        public void Join(List<BitmapSource> imgs, bool horizontal)
+        {
+            double W = Image.PixelWidth, H = Image.PixelHeight;
+            foreach (var g in imgs)
+            {
+                if (horizontal) { W += g.PixelWidth; H = Math.Max(H, g.PixelHeight); }
+                else { H += g.PixelHeight; W = Math.Max(W, g.PixelWidth); }
+            }
+            if (W > 30000 || H > 30000) return;
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, W, H));
+                double x = 0, y = 0;
+                foreach (var g in new[] { Image }.Concat(imgs))
+                {
+                    dc.DrawImage(g, new Rect(x, y, g.PixelWidth, g.PixelHeight));
+                    if (horizontal) x += g.PixelWidth; else y += g.PixelHeight;
+                }
+            }
+            var outImg = Imaging.ToBgra(Imaging.Render(dv, (int)W, (int)H));
+            PushUndo();
+            Image = outImg;
+            ImageVersion++; HideCache.Clear(); edgeColor = null;
+            CropDraft = FullRect;
+            HUD.Toast(imgs.Count == 1 ? "Captura unida" : imgs.Count + " capturas unidas", horizontal ? "splitH" : "splitV");
+            Changed?.Invoke();
+            OptionsChanged?.Invoke();
         }
 
         /// <summary>Vuelve a leer el elemento elegido (tras agrandarlo con el ratón) sin cambiar la selección.</summary>
@@ -682,6 +818,13 @@ namespace CapturaDeL
         public double SpotIntensity = 0.55;
         public CounterStyle CounterStyle = CounterStyle.Numbers;
         public int CounterStart = 1;
+        /// <summary>Paso a paso: cada número se une con el siguiente con una flecha suave.</summary>
+        public bool CounterArrows;
+        /// <summary>Sello elegido (símbolo o emoji) y su tamaño.</summary>
+        public string StampGlyph = "checkmark";
+        public double StampSizePt = 44;
+        /// <summary>Cuentagotas: el próximo clic en la captura toma su color.</summary>
+        public bool Eyedropping;
         public double RectRadius = 4;
         public double PolygonSides = 5;
         public double StarPoints = 5;
@@ -981,7 +1124,10 @@ namespace CapturaDeL
 
         public void SetColor(Color c) { Color = c; ApplyToSelected(a => { if (ToolInfo.UsesColor(a.Tool)) a.Color = c; }); }
         public void SetWidth(double w) { WidthPt = w; ApplyToSelected(a => { if (ToolInfo.UsesWidth(a.Tool)) a.Width = w * Scale; }, "width"); }
-        public void SetFontSize(double f) { FontSizePt = f; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.FontSize = f * Scale; }); }
+        public void SetFontSize(double f) { FontSizePt = f; ApplyToSelected(a => { if (a.Tool is Tool.Text or Tool.Formula) a.FontSize = f * Scale; }); }
+        public void SetCounterArrows(bool on) { CounterArrows = on; NotifyOptions(); }
+        public void SetStampGlyph(string g) { StampGlyph = g; ApplyToSelected(a => { if (a.Tool == Tool.Stamp) a.Text = g; }); }
+        public void SetStampSize(double v) { StampSizePt = v; ApplyToSelected(a => { if (a.Tool == Tool.Stamp) a.FontSize = v * Scale; }, "stampSize"); }
         public void SetArrowStyle(ArrowStyle st)
         {
             ArrowStyle = st;
@@ -996,7 +1142,13 @@ namespace CapturaDeL
         {
             TextStyle = st;
             TextBoxRound = ToolInfo.DefaultBoxRound(st);
-            ApplyToSelected(a => { if (a.Tool == Tool.Text) { a.TextStyle = st; a.BoxRound = TextBoxRound; } });
+            ApplyToSelected(a =>
+            {
+                if (a.Tool != Tool.Text) return;
+                a.TextStyle = st; a.BoxRound = TextBoxRound;
+                // El globo nace con su colita apuntando abajo a la izquierda (el punto verde la mueve).
+                if (st == TextStyle.Bubble && a.Control == null) a.Control = DefaultBubbleTip(a);
+            });
         }
         public void SetTextBoxRound(double v) { TextBoxRound = v; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.BoxRound = v; }, "boxRound"); }
         public void SetTextOutline(double v) { TextOutline = v; ApplyToSelected(a => { if (a.Tool == Tool.Text) a.OutlineSize = v; }, "outline"); }
@@ -1266,8 +1418,14 @@ namespace CapturaDeL
                 var list = new List<Tool>();
                 foreach (var s in Settings.Current.ToolOrder ?? new List<string>())
                     if (Enum.TryParse(s, out Tool t) && (ToolInfo.Toolbar.Contains(t) || t == Tool.Image) && !list.Contains(t)) list.Add(t);
-                foreach (var t in ToolInfo.Toolbar) if (!list.Contains(t)) list.Add(t);
-                if (!list.Contains(Tool.Image)) list.Add(Tool.Image);     // el botón «Agregar imagen» también se mueve
+                // Una herramienta nueva aparece junto a la que la precede en el orden de fábrica.
+                var full = ToolInfo.Toolbar.Concat(new[] { Tool.Image }).ToList();
+                for (int k = 0; k < full.Count; k++)
+                {
+                    if (list.Contains(full[k])) continue;
+                    int j = k > 0 ? list.IndexOf(full[k - 1]) : -1;
+                    if (j >= 0) list.Insert(j + 1, full[k]); else list.Add(full[k]);
+                }
                 return list;
             }
         }
@@ -1378,6 +1536,7 @@ namespace CapturaDeL
                 ["starPoints"] = StarPoints, ["starRatio"] = StarRatio, ["boxRound"] = TextBoxRound,
                 ["boxColor"] = TextBoxColor.HasValue ? Theme.ToHex(TextBoxColor.Value) : "", ["outline"] = TextOutline,
                 ["magZoom"] = MagnifierZoom, ["magShape"] = MagnifierShape.ToString(), ["magDetached"] = MagnifierDetached,
+                ["counterArrows"] = CounterArrows, ["stamp"] = StampGlyph, ["stampSize"] = StampSizePt,
             };
             return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(o));
         }
@@ -1410,6 +1569,9 @@ namespace CapturaDeL
             MagnifierZoom = N("magZoom") ?? MagnifierZoom;
             if (Enum.TryParse(S("magShape"), out SpotShape ms)) MagnifierShape = ms;
             MagnifierDetached = B("magDetached") ?? MagnifierDetached;
+            CounterArrows = B("counterArrows") ?? CounterArrows;
+            if (S("stamp") != null && Stamps.All.Contains(S("stamp"))) StampGlyph = S("stamp");
+            StampSizePt = N("stampSize") ?? StampSizePt;
         }
 
         // ---------- Imagen que se puede volver a editar ----------
@@ -1719,6 +1881,8 @@ namespace CapturaDeL
 
         public BitmapSource Export()
         {
+            // Las fórmulas se preparan antes de dibujar (la primera vez tarda un poco).
+            foreach (var f in Annotations.Where(x => x.Tool == Tool.Formula && !string.IsNullOrWhiteSpace(x.Text)).ToList()) CapturaDeL.Formula.GetNow(f.Text);
             var L = Layout();
             var v = EditorRender.Scene(this, null, null, true);
             return Imaging.Render(v, (int)Math.Round(L.Size.Width), (int)Math.Round(L.Size.Height));
