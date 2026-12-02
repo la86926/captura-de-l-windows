@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Xml.Linq;
+using Jint;
 
 namespace CapturaDeL
 {
@@ -28,7 +29,7 @@ namespace CapturaDeL
 
         static readonly ConcurrentDictionary<string, Shape> cache = new ConcurrentDictionary<string, Shape>();
         static readonly object engineLock = new object();
-        static Jint.Engine engine;
+        static Engine engine;
         static bool loadFailed;
         public static string LastError;
         static readonly ConcurrentDictionary<string, bool> pending = new ConcurrentDictionary<string, bool>();
@@ -77,7 +78,7 @@ namespace CapturaDeL
             {
                 string path = Path.Combine(AppContext.BaseDirectory, "Assets", "mathjax-tex-svg.js");
                 var js = File.ReadAllText(path);
-                var e = new Jint.Engine(o => o.LimitRecursion(4000));
+                var e = new Engine(o => o.LimitRecursion(4000));
                 e.Execute(js);
                 engine = e;
                 return true;
@@ -121,6 +122,7 @@ namespace CapturaDeL
 
         public static void Draw(DrawingContext dc, Annotation a)
         {
+            if (string.IsNullOrWhiteSpace(a.Text)) return;      // recién creada y sin escribir: no se dibuja nada
             var s = Get(a.Text);
             if (s == null || s.Error != null || s.Box.IsEmpty)
             {
