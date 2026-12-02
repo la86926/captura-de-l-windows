@@ -115,6 +115,16 @@ namespace CapturaDeL
                 Win.ToolWindow(this);
                 Win.Exclude(this);
                 Win.PlaceTopmost(this, m.Bounds);
+                // Las ventanitas flotantes de Zoom también se ponen «siempre encima» y se quedaban con el clic
+                // en las esquinas: mientras se elige el área, el selector vuelve a ponerse encima de todo.
+                var keepTop = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                keepTop.Tick += (s2, e2) =>
+                {
+                    if (!IsVisible) { keepTop.Stop(); return; }
+                    Native.SetWindowPos(Win.Handle(this), Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+                };
+                keepTop.Start();
+                Closed += (s2, e2) => keepTop.Stop();
             };
             KeyDown += (s, e) => View.Key(e);
             Deactivated += (s, e) => { };

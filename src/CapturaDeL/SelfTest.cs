@@ -371,7 +371,31 @@ namespace CapturaDeL
                 var d = m.NewAnnotation(Tool.Rect, new Point(10, 10)); d.End = new Point(60, 60);
                 m.ApplyTemplate(d);
                 Check(Math.Abs(d.Rotation - green.Rotation) < 0.01, "lo nuevo sale con el ángulo del favorito");
+                // Un clic en el favorito: aparece en el lienzo con su tamaño.
+                int nBefore = m.Annotations.Count;
+                Check(m.InsertFavorite(Settings.Current.Favorites[0]), "insertar favorito");
+                var ins = m.Annotations.Last();
+                Check(m.Annotations.Count == nBefore + 1 && Math.Abs(ins.Rect.Width - green.Rect.Width) < 0.5
+                      && Math.Abs(ins.Rect.Height - green.Rect.Height) < 0.5 && Math.Abs(ins.Rotation - green.Rotation) < 0.01
+                      && ins.Color == green.Color && ins.Id != green.Id, "el favorito sale del mismo tamaño, color y ángulo");
+                m.Undo();
                 Settings.Current.Favorites.Clear();
+                // La lupa se mueve sin llevarse su punto.
+                var lupa = m.Annotations.FirstOrDefault(x => x.Tool == Tool.Magnifier && x.Control != null);
+                if (lupa != null)
+                {
+                    var src = lupa.Control.Value; var st = lupa.Start;
+                    m.SelectOnly(lupa.Id); m.MoveSelected(20, 15);
+                    var lu = m.Annotations.First(x => x.Id == lupa.Id);
+                    Check(lu.Control.Value == src && Math.Abs(lu.Start.X - st.X - 20) < 0.01, "la lupa se mueve sola, el punto se queda");
+                    m.Undo();
+                }
+                // Orden de las herramientas.
+                Check(m.ToolOrder[1] == Tool.Ellipse && m.ToolOrder[2] == Tool.Rect, "Círculo segundo y Rectángulo tercero");
+                m.MoveTool(1, 4);
+                Check(m.ToolOrder[4] == Tool.Ellipse, "mover una herramienta en la barra");
+                m.ResetToolOrder();
+                Check(m.ToolOrder[1] == Tool.Ellipse, "restablecer el orden");
                 // Lupa y estrella dibujadas.
                 Imaging.Save(m.Export(), Path.Combine(shots, "07-editor-lupa-poligonos.png"));
                 // Recortar con espacio extra.

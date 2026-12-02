@@ -21,7 +21,7 @@ namespace CapturaDeL
     public static class ToolInfo
     {
         /// <summary>Herramientas de la barra (igual que en Mac). El rectángulo relleno se elige con «Relleno».</summary>
-        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Rect, Tool.Ellipse, Tool.Polygon, Tool.Star, Tool.Line, Tool.Arrow, Tool.Text, Tool.Pixelate, Tool.Spotlight, Tool.Magnifier, Tool.Counter, Tool.Pencil, Tool.Highlighter };
+        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Ellipse, Tool.Rect, Tool.Polygon, Tool.Star, Tool.Line, Tool.Arrow, Tool.Text, Tool.Pixelate, Tool.Spotlight, Tool.Magnifier, Tool.Counter, Tool.Pencil, Tool.Highlighter };
 
         public static string Title(Tool t) => t switch
         {
@@ -435,6 +435,14 @@ namespace CapturaDeL
         }
 
         public void Move(double dx, double dy) => TransformPoints(q => new Point(q.X + dx, q.Y + dy));
+
+        /// <summary>Mover solo el cuerpo: la lupa separada se mueve sin llevarse el punto que amplía.</summary>
+        public void MoveBody(double dx, double dy)
+        {
+            var keep = Tool == Tool.Magnifier ? Control : null;
+            Move(dx, dy);
+            if (keep.HasValue) Control = keep;
+        }
 
         /// <summary>Agranda o achica la figura desde un punto (el centro), sin cambiar su forma.</summary>
         public void ScaleBy(double f, Point c) => TransformPoints(q => new Point(c.X + (q.X - c.X) * f, c.Y + (q.Y - c.Y) * f));
@@ -895,7 +903,7 @@ namespace CapturaDeL
             var ids = new HashSet<Guid>(SelectionIds);
             if (ids.Count == 0) return;
             PushUndo();
-            foreach (var a in Annotations) if (ids.Contains(a.Id) && !a.Locked) a.Move(dx, dy);
+            foreach (var a in Annotations) if (ids.Contains(a.Id) && !a.Locked) { if (ids.Count == 1) a.MoveBody(dx, dy); else a.Move(dx, dy); }
             Changed?.Invoke();
         }
 
@@ -1157,11 +1165,74 @@ namespace CapturaDeL
                 var c = sel.Clone();
                 c.Text = ""; c.Spans = new List<TextSpan>(); c.Name = null; c.GroupId = null; c.Locked = false; c.Hidden = false; c.Image = null;
                 f.Template = AnnotationData.From(c);
+                f.Scale = Scale;
+                if (sel.Tool == Tool.Text) f.Sample = sel.Text;
             }
             Favorites.Add(f);
             Settings.Save();
             HUD.Toast("Agregado a Favoritos", "heartFill");
             OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Las herramientas de la barra en el orden que eligió el usuario.</summary>
+        public List<Tool> ToolOrder
+        {
+            get
+            {
+                var list = new List<Tool>();
+                foreach (var s in Settings.Current.ToolOrder ?? new List<string>())
+                    if (Enum.TryParse(s, out Tool t) && ToolInfo.Toolbar.Contains(t) && !list.Contains(t)) list.Add(t);
+                foreach (var t in ToolInfo.Toolbar) if (!list.Contains(t)) list.Add(t);
+                return list;
+            }
+        }
+
+        public void MoveTool(int from, int to)
+        {
+            var list = ToolOrder;
+            if (from == to || from < 0 || to < 0 || from >= list.Count || to >= list.Count) return;
+            var t = list[from]; list.RemoveAt(from); list.Insert(to, t);
+            Settings.Current.ToolOrder = list.Select(x => x.ToString()).ToList();
+            Settings.Save();
+            OptionsChanged?.Invoke();
+        }
+
+        public void ResetToolOrder()
+        {
+            Settings.Current.ToolOrder = null;
+            Settings.Save();
+            OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Punto del medio de lo que se ve del lienzo (lo pone el lienzo).</summary>
+        public Func<Point> VisibleCenter;
+
+        /// <summary>Un clic en un favorito: aparece en el lienzo tal cual se guardó (color, forma, ángulo y tamaño).</summary>
+        public bool InsertFavorite(FavoriteData f)
+        {
+            var a = f.Template?.ToAnnotation();
+            if (a == null || a.Tool == Tool.Select) return false;
+            ApplySettings(f.Settings);
+            double k = f.Scale > 0 ? Scale / f.Scale : 1;
+            if (Math.Abs(k - 1) > 0.01)
+            {
+                a.ScaleBy(k, a.Pivot);
+                a.Width *= k; a.FontSize *= k;
+            }
+            if (a.Tool == Tool.Text) a.Text = string.IsNullOrEmpty(f.Sample) ? "Texto" : f.Sample;
+            if (a.Tool == Tool.Counter) a.Number = NextCounterNumber();
+            var ir = FullRect;
+            var c = VisibleCenter?.Invoke() ?? new Point(ir.X + ir.Width / 2, ir.Y + ir.Height / 2);
+            c = new Point(Math.Min(Math.Max(c.X, ir.Left), ir.Right), Math.Min(Math.Max(c.Y, ir.Top), ir.Bottom));
+            var p = a.Pivot;
+            a.Move(c.X - p.X, c.Y - p.Y);
+            a.Id = Guid.NewGuid();
+            Add(a);
+            Tool = Tool.Select;
+            SelectOnly(a.Id);
+            HUD.Toast(f.Name, "heartFill");
+            NotifyOptions();
+            return true;
         }
 
         /// <summary>Usa un favorito: con elementos elegidos, se los pone; si no, la herramienta queda lista con ese estilo.</summary>

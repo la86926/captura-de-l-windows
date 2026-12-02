@@ -123,6 +123,8 @@ namespace CapturaDeL
         public List<string> CustomColors { get; set; } = new List<string>();
         public bool SmartGuides { get; set; } = true;
         public List<FavoriteData> Favorites { get; set; } = new List<FavoriteData>();
+        /// <summary>Orden de las herramientas en la barra de arriba (se cambia arrastrándolas).</summary>
+        public List<string> ToolOrder { get; set; }
         public Dictionary<string, JsonElement> EditorLast { get; set; } = new Dictionary<string, JsonElement>();
 
         // Grabación

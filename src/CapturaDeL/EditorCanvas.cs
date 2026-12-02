@@ -66,6 +66,7 @@ namespace CapturaDeL
         public EditorCanvas(EditorModel model)
         {
             m = model;
+            m.VisibleCenter = () => ToImage(new Point(ActualWidth / 2, ActualHeight / 2));
             Background = Brushes.Transparent;
             ClipToBounds = true;
             Focusable = true;
@@ -708,7 +709,7 @@ namespace CapturaDeL
                             int i = m.Annotations.FindIndex(x => x.Id == o.Id);
                             if (i < 0) continue;
                             var c = o.Clone();
-                            c.Move(d.X, d.Y);
+                            if (moveOriginals.Count == 1) c.MoveBody(d.X, d.Y); else c.Move(d.X, d.Y);
                             m.Annotations[i] = c;
                         }
                         break;
@@ -884,7 +885,8 @@ namespace CapturaDeL
                     m.Select(a.Id);
                     SelectionChanged?.Invoke();
                     // Solo al crearlo: paleta a la derecha para cambiarle el color al instante.
-                    if (a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Arrow or Tool.Magnifier)
+                    if (a.Tool is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Arrow or Tool.Magnifier
+                        or Tool.Pixelate or Tool.Spotlight or Tool.Pencil or Tool.Highlighter)
                     {
                         var id = a.Id;
                         Dispatcher.BeginInvoke(new Action(() =>

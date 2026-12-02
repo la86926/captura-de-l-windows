@@ -172,6 +172,68 @@ namespace CapturaDeL
             return b;
         }
 
+        /// <summary>Arrastrar una herramienta a un lado cambia su lugar en la barra (se recuerda). Un clic la elige.</summary>
+        void MakeReorderable(Button b, int index, List<Button> all)
+        {
+            const double slot = 34;        // 32 de ancho + 1 de margen a cada lado
+            Point? down = null;
+            bool dragging = false;
+            int target = index;
+            b.PreviewMouseLeftButtonDown += (s, e) => { down = e.GetPosition(this); dragging = false; target = index; };
+            b.PreviewMouseMove += (s, e) =>
+            {
+                if (down == null || e.LeftButton != MouseButtonState.Pressed) return;
+                double dx = e.GetPosition(this).X - down.Value.X;
+                if (!dragging)
+                {
+                    if (Math.Abs(dx) < 5) return;
+                    dragging = true;
+                    Panel.SetZIndex(b, 10);
+                    b.RenderTransformOrigin = new Point(0.5, 0.5);
+                    b.Effect = UI.Shadow(8, 0.25, 2);
+                    if (!b.IsMouseCaptured) b.CaptureMouse();
+                }
+                dx = Math.Max(-index * slot, Math.Min((all.Count - 1 - index) * slot, dx));
+                var tg = new TransformGroup();
+                tg.Children.Add(new ScaleTransform(1.08, 1.08));
+                tg.Children.Add(new TranslateTransform(dx, 0));
+                b.RenderTransform = tg;
+                target = Math.Max(0, Math.Min(all.Count - 1, index + (int)Math.Round(dx / slot)));
+                for (int k = 0; k < all.Count; k++)
+                {
+                    if (k == index) continue;
+                    double shift = 0;
+                    if (target > index && k > index && k <= target) shift = -slot;
+                    if (target < index && k < index && k >= target) shift = slot;
+                    var cur = all[k].RenderTransform as TranslateTransform;
+                    if (cur == null || Math.Abs(cur.X - shift) > 0.5)
+                    {
+                        var tt = new TranslateTransform(cur?.X ?? 0, 0);
+                        all[k].RenderTransform = tt;
+                        tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(shift, TimeSpan.FromMilliseconds(140)) { EasingFunction = new QuadraticEase() });
+                    }
+                }
+                e.Handled = true;
+            };
+            b.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                down = null;
+                if (!dragging) return;
+                dragging = false;
+                e.Handled = true;           // no es un clic: no elige la herramienta
+                if (b.IsMouseCaptured) b.ReleaseMouseCapture();
+                foreach (var x in all) { x.RenderTransform = null; x.Effect = null; Panel.SetZIndex(x, 0); }
+                if (target != index) Dispatcher.BeginInvoke(new Action(() => M.MoveTool(index, target)), System.Windows.Threading.DispatcherPriority.Background);
+            };
+            b.LostMouseCapture += (s, e) =>
+            {
+                if (!dragging) return;
+                dragging = false; down = null;
+                foreach (var x in all) { x.RenderTransform = null; x.Effect = null; Panel.SetZIndex(x, 0); }
+                if (target != index) Dispatcher.BeginInvoke(new Action(() => M.MoveTool(index, target)), System.Windows.Threading.DispatcherPriority.Background);
+            };
+        }
+
         void SelectTool(Tool t)
         {
             canvas.CommitText();          // el texto que se estaba escribiendo queda aceptado
@@ -295,7 +357,15 @@ namespace CapturaDeL
 
             // Herramientas y sus opciones: si la ventana es angosta, se desplazan.
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var t in ToolInfo.Toolbar) tools.Children.Add(ToolButton(t));
+            var order = M.ToolOrder;
+            var toolButtons = new List<Button>();
+            foreach (var t in order) { var tb = ToolButton(t); toolButtons.Add(tb); tools.Children.Add(tb); }
+            for (int k = 0; k < toolButtons.Count; k++) MakeReorderable(toolButtons[k], k, toolButtons);
+            var resetMenu = new ContextMenu();
+            var resetItem = new MenuItem { Header = "Restablecer el orden de las herramientas" };
+            resetItem.Click += (s, e) => M.ResetToolOrder();
+            resetMenu.Items.Add(resetItem);
+            tools.ContextMenu = resetMenu;
             // Al final, después del Resaltador: Agregar imagen.
             var addImg = Picker(Icons.Make("image", 17), new List<PickItem>
             {
@@ -369,8 +439,14 @@ namespace CapturaDeL
                 var hover = new Border { CornerRadius = new CornerRadius(8), Child = btn };
                 btn.MouseEnter += (s, e) => hover.Background = Theme.Brush(0x000000, 14);
                 btn.MouseLeave += (s, e) => hover.Background = Brushes.Transparent;
-                btn.Click += (s, e) => { if (favoritesPopup != null) favoritesPopup.IsOpen = false; M.ApplyFavorite(fav); canvas.RaiseSelectionChanged(); canvas.Focus(); };
+                btn.Click += (s, e) => { if (favoritesPopup != null) favoritesPopup.IsOpen = false; if (!M.InsertFavorite(fav)) M.ApplyFavorite(fav); canvas.RaiseSelectionChanged(); canvas.Focus(); };
                 var menu = new ContextMenu();
+                if (M.SelectionIds.Count > 0)
+                {
+                    var put = new MenuItem { Header = "Ponerle este estilo a lo elegido" };
+                    put.Click += (s, e) => { if (favoritesPopup != null) favoritesPopup.IsOpen = false; M.ApplyFavorite(fav); canvas.RaiseSelectionChanged(); canvas.Focus(); };
+                    menu.Items.Add(put);
+                }
                 var ren = new MenuItem { Header = "Renombrar" };
                 ren.Click += (s, e) => RenameFavorite(hover, fav);
                 var del = new MenuItem { Header = "Eliminar" };

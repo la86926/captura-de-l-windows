@@ -17,6 +17,10 @@ namespace CapturaDeL
         public string Tool { get; set; }
         public Dictionary<string, JsonElement> Settings { get; set; }
         public AnnotationData Template { get; set; }
+        /// <summary>Escala de la captura donde se guardó (para que salga del mismo tamaño en otra).</summary>
+        public double Scale { get; set; }
+        /// <summary>El texto que tenía, si era un texto.</summary>
+        public string Sample { get; set; }
     }
 
     /// <summary>Una anotación como datos (para Favoritos y para las imágenes que se pueden volver a editar).</summary>
