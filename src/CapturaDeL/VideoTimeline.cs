@@ -132,7 +132,7 @@ namespace CapturaDeL
         {
             string ci(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
             int w = Math.Max(2, (int)Math.Round(videoSize.Width) / 2 * 2), h = Math.Max(2, (int)Math.Round(videoSize.Height) / 2 * 2);
-            bool audio = !mute && await Task.Run(() => HasAudio(input));
+            bool audio = !mute && await Task.Run(() => HasAudio(input)).ConfigureAwait(false);
             var f = new StringBuilder();
             var parts = new StringBuilder();
             int n = 0;

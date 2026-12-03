@@ -230,6 +230,9 @@ namespace CapturaDeL
             });
         }
 
+        /// <summary>El atajo de la captura con desplazamiento, con la captura en marcha: prende o apaga «Auto».</summary>
+        public void ToggleAuto() => SetAuto(autoDir);
+
         void SetAuto(int dir)
         {
             if (auto && autoDir == dir) auto = false; else { auto = true; autoDir = dir; }
