@@ -46,6 +46,9 @@ namespace CapturaDeL
                 case HotkeyAction.Scrolling:
                     if (ScrollingCapture.Shared.Active) ScrollingCapture.Shared.Finish(); else ScrollingCapture.Shared.Start();
                     break;
+                case HotkeyAction.ScrollAuto:
+                    if (ScrollingCapture.Shared.Active) ScrollingCapture.Shared.Finish(); else ScrollingCapture.Shared.Start(true);
+                    break;
                 case HotkeyAction.Ocr: OcrShot(); break;
                 case HotkeyAction.RecordVideo: RecordingController.Shared.Start(false); break;
                 case HotkeyAction.RecordGif: RecordingController.Shared.Start(true); break;

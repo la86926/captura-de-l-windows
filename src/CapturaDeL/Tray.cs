@@ -89,7 +89,8 @@ namespace CapturaDeL
                 if ((a == HotkeyAction.RecordVideo || a == HotkeyAction.RecordGif) && RecordingController.Shared.IsRecording) it.Text = "Detener la grabación";
                 menu.Items.Add(it);
             }
-            foreach (var a in new[] { HotkeyAction.Area, HotkeyAction.Window, HotkeyAction.Fullscreen, HotkeyAction.Previous, HotkeyAction.Timer, HotkeyAction.Scrolling, HotkeyAction.Ocr }) Add(a);
+            // La captura larga automática va primero, a la mano.
+            foreach (var a in new[] { HotkeyAction.ScrollAuto, HotkeyAction.Area, HotkeyAction.Window, HotkeyAction.Fullscreen, HotkeyAction.Previous, HotkeyAction.Timer, HotkeyAction.Scrolling, HotkeyAction.Ocr }) Add(a);
             menu.Items.Add(new WF.ToolStripSeparator());
             Add(HotkeyAction.RecordVideo);
             Add(HotkeyAction.RecordGif);

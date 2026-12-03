@@ -32,11 +32,15 @@ namespace CapturaDeL
         int wheelCarry;
 
         /// <summary>Velocidad del desplazamiento automático (unidades de rueda por segundo): lento, para poder parar cuando quieras.</summary>
-        const int AutoWheelPerSecond = 180;
+        int AutoWheelPerSecond => autoSave ? 520 : 180;
 
-        public void Start()
+        /// <summary>Captura larga automática: baja sola hasta el final y se guarda (PNG y PDF) sin preguntar.</summary>
+        bool autoSave, pendingAutoSave;
+
+        public void Start(bool autoSave = false)
         {
             if (Active) return;
+            pendingAutoSave = autoSave;
             SelectionOverlay.Present(SelectionMode.Scroll, r =>
             {
                 if (r.Cancelled || r.Rect.Width < 40 || r.Rect.Height < 40) return;
@@ -71,6 +75,16 @@ namespace CapturaDeL
                 if (Active && (DateTime.Now - startedAt).TotalSeconds > 0.6) Finish();
             });
             Tick();
+            autoSave = pendingAutoSave;
+            pendingAutoSave = false;
+            if (autoSave)
+            {
+                // El puntero va al centro del área (ahí se desplaza) y empieza a bajar sola.
+                Native.SetCursorPos(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+                var go = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                go.Tick += (o, e) => { go.Stop(); if (Active && !auto) SetAuto(1); };
+                go.Start();
+            }
         }
 
         /// <summary>Esconde las ventanas de Captura de L (Ajustes, editor, fijadas…) que tapan el área.</summary>
@@ -230,6 +244,7 @@ namespace CapturaDeL
             if (!Active) return;
             var st = stitcher;
             var scale = screen?.Scale ?? 1;
+            bool saveBoth = autoSave;
             Teardown();
             Task.Run(() =>
             {
@@ -241,17 +256,39 @@ namespace CapturaDeL
                 {
                     var (px, w, h) = t.Result;
                     if (px == null || h <= 0) { HUD.Toast("No se capturó nada", "close"); return; }
-                    CaptureController.Deliver(Imaging.FromPixels(px, w, h), scale);
+                    if (saveBoth) SaveLong(Imaging.FromPixels(px, w, h), scale);
+                    else CaptureController.Deliver(Imaging.FromPixels(px, w, h), scale);
                 });
             });
         }
 
         public void Cancel() => Teardown();
 
+        /// <summary>Guarda la captura larga en tu carpeta: un PNG y un PDF.</summary>
+        public static (string png, string pdf) SaveLong(System.Windows.Media.Imaging.BitmapSource img, double scale, bool quiet = false)
+        {
+            string png = null, pdf = null;
+            try
+            {
+                if (!quiet) { Sounds.Shutter(); History.Shared.AddImage(img); }
+                var folder = Settings.Current.SaveFolder;
+                System.IO.Directory.CreateDirectory(folder);
+                string name = FileNames.Next();
+                png = FileNames.Unique(folder, name, ".png");
+                Imaging.Save(img, png);
+                pdf = FileNames.Unique(folder, System.IO.Path.GetFileNameWithoutExtension(png), ".pdf");
+                PdfWriter.WriteImagePages(pdf, img, scale);
+                if (!quiet) HUD.Toast("Captura larga guardada (PNG y PDF)", "longDown", System.IO.Path.GetFileNameWithoutExtension(png));
+            }
+            catch (Exception ex) { HUD.Toast("No se pudo guardar", "close", ex.Message); }
+            return (png, pdf);
+        }
+
         void Teardown()
         {
             Active = false;
             auto = false;
+            autoSave = false;
             timer?.Stop(); timer = null;
             autoTimer?.Stop(); autoTimer = null;
             HotkeyManager.Shared.UnregisterTemporary();

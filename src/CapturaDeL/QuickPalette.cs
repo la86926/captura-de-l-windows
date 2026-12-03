@@ -228,6 +228,22 @@ namespace CapturaDeL
                 body.Children.Add(Space(10));
                 body.Children.Add(ToggleRow(false, "line", "Enderezar línea", () => { m.StraightenLine(a.Id); }));
             }
+            if (a.Tool == Tool.Text)
+            {
+                // Tipo de letra de todo el texto.
+                body.Children.Add(Space(10));
+                FrameworkElement fontRow = null;
+                fontRow = ToggleRow(false, "text", "Tipo de letra: " + (a.FontName ?? "Predeterminada"), () =>
+                    EditorWindow.ShowFontMenu(fontRow, a.FontName, f => { EnsureSelected(); m.SetTextFont(f); Rebuild(); }));
+                body.Children.Add(fontRow);
+            }
+            if (a.Tool == Tool.Image)
+            {
+                // Imagen: recortarla y fijarla como fondo (así no se mueve al dibujar encima).
+                body.Children.Add(Space(10));
+                body.Children.Add(ToggleRow(false, "crop", "Recortar imagen", () => { CloseCurrent(); m.BeginImageCrop(a.Id); }));
+                body.Children.Add(ToggleRow(a.Locked, "lock", "Fijar como fondo", () => { m.ToggleLock(a.Id); Rebuild(); }));
+            }
             // Todo elemento se puede guardar en Favoritos, tal cual está (color, forma, ángulo…).
             if (a.Tool != Tool.Image)
             {

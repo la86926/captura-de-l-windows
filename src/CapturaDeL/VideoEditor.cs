@@ -5,6 +5,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Windows.Input;
+using System.Collections.Generic;
 
 namespace CapturaDeL
 {
@@ -19,6 +21,13 @@ namespace CapturaDeL
         double duration;
         bool playing, mute;
         Button playBtn;
+        readonly VideoMarksModel marks = new VideoMarksModel();
+        VideoMarksLayer marksLayer;
+        VideoMarksTimeline timeline;
+        StackPanel marksBar;
+        TextBox markText;
+        TextBlock markTimes;
+        Button annotateBtn;
 
         public static void Open(string file)
         {
@@ -41,6 +50,9 @@ namespace CapturaDeL
             var root = new DockPanel();
             var bottom = new StackPanel { Margin = new Thickness(16, 8, 16, 14) };
             DockPanel.SetDock(bottom, Dock.Bottom);
+            marksBar = BuildMarksBar();
+            marksBar.Visibility = Visibility.Collapsed;
+            bottom.Children.Add(marksBar);
 
             position = UI.Slider(0, 1, 0, v => { if (!syncing) player.Position = TimeSpan.FromSeconds(v); }, double.NaN);
             position.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -73,6 +85,10 @@ namespace CapturaDeL
             left.Children.Add(UI.Switch(false, on => { mute = on; player.IsMuted = on; }));
             var ml = UI.Text("Sin audio", 12.5); ml.Margin = new Thickness(6, 0, 0, 0);
             left.Children.Add(ml);
+            // Anotar: flechas, rectángulos y textos que aparecen entre dos segundos.
+            annotateBtn = UI.Btn("Anotar", ToggleAnnotate, "Pill", "pencil");
+            annotateBtn.Margin = new Thickness(14, 0, 0, 0);
+            left.Children.Add(annotateBtn);
             actions.Children.Add(left);
             var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             right.Children.Add(UI.Btn("Copiar", () => Export("mp4", true), "Pill", "copy"));
@@ -84,7 +100,13 @@ namespace CapturaDeL
             actions.Children.Insert(0, right);
             bottom.Children.Add(actions);
             root.Children.Add(bottom);
-            root.Children.Add(new Border { Background = Theme.Brush(0x111114), Child = player, Margin = new Thickness(16, 16, 16, 0), CornerRadius = new CornerRadius(10) });
+            marksLayer = new VideoMarksLayer(marks);
+            marksLayer.EditText += () => Dispatcher.BeginInvoke(new Action(() => { markText?.Focus(); markText?.SelectAll(); }));
+            var stage = new Grid();
+            stage.Children.Add(player);
+            stage.Children.Add(marksLayer);
+            root.Children.Add(new Border { Background = Theme.Brush(0x111114), Child = stage, Margin = new Thickness(16, 16, 16, 0), CornerRadius = new CornerRadius(10) });
+            marks.Changed += () => { marksLayer.InvalidateVisual(); timeline?.InvalidateMeasure(); timeline?.InvalidateVisual(); SyncMarksBar(); };
             Content = root;
 
             player.MediaOpened += (s, e) =>
@@ -94,6 +116,8 @@ namespace CapturaDeL
                 startS.Maximum = Math.Max(0.1, duration);
                 endS.Maximum = Math.Max(0.1, duration);
                 endS.Value = duration;
+                marks.Duration = Math.Max(0.1, duration);
+                if (player.NaturalVideoWidth > 0) marks.VideoSize = new Size(player.NaturalVideoWidth, player.NaturalVideoHeight);
                 UpdateTimes();
             };
             player.MediaEnded += (s, e) => { player.Pause(); playing = false; player.Position = TimeSpan.FromSeconds(startS.Value); UpdatePlayIcon(); };
@@ -102,6 +126,8 @@ namespace CapturaDeL
             tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             tick.Tick += (s, e) =>
             {
+                double now = player.Position.TotalSeconds;
+                if (Math.Abs(now - marks.Current) > 0.001) { marks.Current = now; marksLayer.InvalidateVisual(); timeline?.InvalidateVisual(); }
                 if (!playing) return;
                 syncing = true;
                 position.Value = player.Position.TotalSeconds;
@@ -110,7 +136,7 @@ namespace CapturaDeL
                 UpdateTimes();
             };
             tick.Start();
-            KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Space) { TogglePlay(); e.Handled = true; } };
+            KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Space && !(Keyboard.FocusedElement is TextBox)) { TogglePlay(); e.Handled = true; } };
             Closed += (s, e) => { tick.Stop(); player.Close(); };
         }
 
@@ -136,6 +162,75 @@ namespace CapturaDeL
             times.Text = $"{Fmt(player.Position.TotalSeconds)}  ·  recorte {Fmt(startS.Value)} – {Fmt(endS.Value)}";
         }
 
+        // ---------- Anotar ----------
+
+        void ToggleAnnotate()
+        {
+            marks.Editing = !marks.Editing;
+            marksBar.Visibility = marks.Editing ? Visibility.Visible : Visibility.Collapsed;
+            annotateBtn.Background = marks.Editing ? Theme.AccentSoft : null;
+            if (!marks.Editing) annotateBtn.ClearValue(BackgroundProperty);
+            if (marks.Editing) { if (playing) TogglePlay(); marksLayer.Focus(); }
+            marksLayer.InvalidateVisual();
+        }
+
+        void Seek(double t)
+        {
+            player.Position = TimeSpan.FromSeconds(t);
+            marks.Current = t;
+            syncing = true; position.Value = t; syncing = false;
+            marksLayer.InvalidateVisual(); timeline?.InvalidateVisual();
+            UpdateTimes();
+        }
+
+        StackPanel BuildMarksBar()
+        {
+            var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var kinds = new List<(VideoMarkKind k, string icon)> { (VideoMarkKind.Arrow, "arrow"), (VideoMarkKind.Rect, "rect"), (VideoMarkKind.Text, "text") };
+            var kindBtns = new List<Button>();
+            foreach (var (k, icon) in kinds)
+            {
+                var b = new Button { Width = 32, Height = 28, Margin = new Thickness(0, 0, 4, 0), Cursor = Cursors.Hand, Style = Theme.Style("IconBtn"), Content = Icons.Make(icon, 15), Tag = k };
+                b.Click += (s, e) => { marks.Kind = k; foreach (var kb in kindBtns) kb.Background = (VideoMarkKind)kb.Tag == marks.Kind ? Theme.AccentSoft : Brushes.Transparent; };
+                b.Background = k == marks.Kind ? Theme.AccentSoft : Brushes.Transparent;
+                kindBtns.Add(b);
+                row.Children.Add(b);
+            }
+            row.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(6, 4, 8, 4) });
+            foreach (var h in VideoMarksModel.Colors)
+            {
+                var c = Theme.Hex(h);
+                var dot = new Button { Width = 22, Height = 22, Margin = new Thickness(0, 3, 3, 3), Cursor = Cursors.Hand, Style = Theme.Style("IconBtn"),
+                    Content = new System.Windows.Shapes.Ellipse { Width = 17, Height = 17, Fill = new SolidColorBrush(c), Stroke = Theme.Brush(0x000000, 50), StrokeThickness = 1 } };
+                dot.Click += (s, e) => { marks.Color = c; var m = marks.SelectedMark; if (m != null) { m.Color = c; marks.Notify(); } };
+                row.Children.Add(dot);
+            }
+            row.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(6, 4, 8, 4) });
+            markText = new TextBox { Style = Theme.Style("Field"), Width = 180, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            markText.TextChanged += (s, e) => { var m = marks.SelectedMark; if (m != null && m.Kind == VideoMarkKind.Text && m.Text != markText.Text) { m.Text = markText.Text; marksLayer.InvalidateVisual(); } };
+            row.Children.Add(markText);
+            markTimes = UI.Text("", 11.5, null, Theme.TextSoft);
+            markTimes.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(markTimes);
+            var del = UI.IconBtn("trash", "Eliminar (Supr)", () => marks.DeleteSelected(), 15);
+            del.Margin = new Thickness(6, 0, 0, 0);
+            row.Children.Add(del);
+            sp.Children.Add(row);
+            timeline = new VideoMarksTimeline(marks, Seek);
+            sp.Children.Add(timeline);
+            return sp;
+        }
+
+        void SyncMarksBar()
+        {
+            if (markText == null) return;
+            var m = marks.SelectedMark;
+            markText.Visibility = m != null && m.Kind == VideoMarkKind.Text ? Visibility.Visible : Visibility.Collapsed;
+            if (m != null && m.Kind == VideoMarkKind.Text && markText.Text != m.Text) markText.Text = m.Text;
+            markTimes.Text = m == null ? "" : $"{m.From.ToString("0.0", CultureInfo.InvariantCulture)} s – {m.To.ToString("0.0", CultureInfo.InvariantCulture)} s";
+        }
+
         async void Export(string fmt, bool copy)
         {
             double a = startS.Value, b = endS.Value;
@@ -146,7 +241,19 @@ namespace CapturaDeL
             string outPath = FileNames.Unique(dir, name, "." + fmt);
             HUD.Toast("Exportando…", "video", null, 1.4);
             string result;
-            if (fmt == "gif")
+            if (marks.Marks.Count > 0)
+            {
+                // Con anotaciones: primero un MP4 con ellas; el GIF sale de ese MP4.
+                string mp4 = fmt == "gif" ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Captura de L", "marcas-" + Guid.NewGuid().ToString("N") + ".mp4") : outPath;
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(mp4));
+                result = await marks.Export(path, mp4, a, b, mute);
+                if (result != null && fmt == "gif")
+                {
+                    result = await System.Threading.Tasks.Task.Run(() => FFmpeg.Gif(mp4, outPath, Math.Max(5, Settings.Current.GifFps), Math.Max(200, Settings.Current.GifMaxWidth)));
+                    try { File.Delete(mp4); } catch { }
+                }
+            }
+            else if (fmt == "gif")
                 result = await System.Threading.Tasks.Task.Run(() => FFmpeg.Gif(path, outPath, Math.Max(5, Settings.Current.GifFps), Math.Max(200, Settings.Current.GifMaxWidth), a, b));
             else
             {

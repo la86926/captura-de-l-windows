@@ -622,7 +622,15 @@ namespace CapturaDeL
                         Add(Labeled("textbox", WideSlider(0.02, 0.2, M.TextOutline, v => M.SetTextOutline(v), 90)));
                     }
                     Add(TextSizePicker());
+                    Add(FontButton());
                     Add(TextFormatBar());
+                    break;
+                case Tool.Eyedropper:
+                    Add(EyedropperBar());
+                    break;
+                case Tool.Image:
+                case Tool.Select:
+                    if (sel != null && sel.Tool == Tool.Image && M.SelectionIds.Count == 1) Add(ImageCropBar(sel));
                     break;
                 case Tool.Formula:
                     Add(ColorButton(false)); Add(TextSizePicker());
@@ -696,6 +704,156 @@ namespace CapturaDeL
                 Add(Labeled("size", WideSlider(r.min, r.max, M.ShapeSize, v => { M.SetShapeSize(v); val.Text = ((int)Math.Round(v)).ToString(); }, 110), val));
             }
             if (sel != null && sel.CanRotate) Add(RotationField(sel));
+            if (M.AlignCount >= 2) Add(AlignButton());
+        }
+
+        // ---------- Tipo de letra ----------
+
+        /// <summary>Unos cuantos conocidos arriba (solo los instalados) y luego todos.</summary>
+        static readonly string[] CuratedFonts = { "Segoe UI", "Arial", "Calibri", "Cambria", "Georgia", "Times New Roman", "Verdana", "Tahoma",
+            "Trebuchet MS", "Bahnschrift", "Consolas", "Courier New", "Comic Sans MS", "Impact", "Segoe Print", "Segoe Script", "Ink Free" };
+
+        static List<string> installedFonts;
+        static List<string> InstalledFonts => installedFonts ??= Fonts.SystemFontFamilies.Select(f => f.Source).Distinct().OrderBy(s => s, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+        /// <summary>Lista de tipos de letra (cada uno se ve con su propia letra).</summary>
+        public static void ShowFontMenu(FrameworkElement target, string current, Action<string> pick)
+        {
+            var sp = new StackPanel { MinWidth = 220 };
+            Popup pop = null;
+            void Row(string family, string title)
+            {
+                var row = new DockPanel { Height = 30 };
+                var check = Icons.Make("check", 12, Theme.Accent, 2.4);
+                check.Width = 14; check.Margin = new Thickness(8, 0, 6, 0);
+                check.Opacity = family == current ? 1 : 0;
+                row.Children.Add(check);
+                var t = UI.Text(title, 14);
+                if (family != null) { try { t.FontFamily = new FontFamily(family); } catch { } }
+                row.Children.Add(t);
+                var btn = Flat(row, double.NaN, 30, null, 7);
+                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                var hover = new Border { CornerRadius = new CornerRadius(7), Child = btn, Background = Brushes.Transparent };
+                btn.MouseEnter += (s, e) => hover.Background = Theme.Brush(0x000000, 14);
+                btn.MouseLeave += (s, e) => hover.Background = Brushes.Transparent;
+                btn.Click += (s, e) => { pop.IsOpen = false; pick(family); };
+                sp.Children.Add(hover);
+            }
+            Row(null, "Predeterminada");
+            var all = InstalledFonts;
+            foreach (var f in CuratedFonts.Where(f => all.Contains(f))) Row(f, f);
+            sp.Children.Add(new Border { Height = 1, Background = Theme.Line, Margin = new Thickness(6, 4, 6, 4) });
+            foreach (var f in all) Row(f, f);
+            var scroll = new ScrollViewer { Content = sp, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var card = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(5), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = scroll };
+            pop = OpenPopup(target, card);
+        }
+
+        Button FontButton()
+        {
+            var name = M.TextFontName ?? "Predeterminada";
+            var aa = UI.Text("Aa", 13, FontWeights.SemiBold);
+            if (M.TextFontName != null) { try { aa.FontFamily = new FontFamily(M.TextFontName); } catch { } }
+            var label = UI.Text(name, 12, FontWeights.Medium);
+            label.MaxWidth = 110; label.TextTrimming = TextTrimming.CharacterEllipsis; label.Margin = new Thickness(5, 0, 0, 0);
+            var face = Face(aa, label);
+            var b = Flat(face, double.NaN, 30, Theme.Brush(0x000000, 15));
+            b.Padding = new Thickness(0);
+            face.Margin = new Thickness(8, 0, 8, 0);
+            b.Click += (s, e) =>
+            {
+                if (canvas.IsEditingText) ShowFontMenu(b, M.TextFontName, f => canvas.ApplyEditingFont(f));
+                else ShowFontMenu(b, M.TextFontName, f => { M.SetTextFont(f); RebuildOptions(); canvas.Focus(); });
+            };
+            return b;
+        }
+
+        /// <summary>Ícono y texto en una fila (sin flechita).</summary>
+        static FrameworkElement Inline(params UIElement[] parts)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var p in parts) sp.Children.Add(p);
+            return sp;
+        }
+
+        // ---------- Alinear y repartir ----------
+
+        Button AlignButton()
+        {
+            var items = new List<PickItem>
+            {
+                new PickItem("Alinear a la izquierda", "alignLeft", false, () => M.Align(EditorModel.AlignMode.Left)) { Check = false },
+                new PickItem("Centrar en horizontal", "alignCenterX", false, () => M.Align(EditorModel.AlignMode.CenterX)) { Check = false },
+                new PickItem("Alinear a la derecha", "alignRight", false, () => M.Align(EditorModel.AlignMode.Right)) { Check = false },
+                new PickItem("Alinear arriba", "alignTop", false, () => M.Align(EditorModel.AlignMode.Top)) { Check = false, Divider = true },
+                new PickItem("Centrar en vertical", "alignCenterY", false, () => M.Align(EditorModel.AlignMode.CenterY)) { Check = false },
+                new PickItem("Alinear abajo", "alignBottom", false, () => M.Align(EditorModel.AlignMode.Bottom)) { Check = false },
+            };
+            if (M.AlignCount >= 3)
+            {
+                items.Add(new PickItem("Mismo espacio a lo ancho", "spreadX", false, () => M.Align(EditorModel.AlignMode.SpreadX)) { Check = false, Divider = true });
+                items.Add(new PickItem("Mismo espacio a lo alto", "spreadY", false, () => M.Align(EditorModel.AlignMode.SpreadY)) { Check = false });
+            }
+            return Picker(Face(Icons.Make("alignLeft", 15)), items, 210);
+        }
+
+        // ---------- Cuentagotas (herramienta) ----------
+
+        /// <summary>El color tomado, con su código: copiarlo, usarlo para dibujar o guardarlo en «Mis colores».</summary>
+        FrameworkElement EyedropperBar()
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (!M.PickedColor.HasValue)
+            {
+                sp.Children.Add(UI.Text("Haz clic en la captura para tomar un color", 12, FontWeights.Normal, Theme.TextSoft));
+                return sp;
+            }
+            var c = M.PickedColor.Value;
+            sp.Children.Add(new Ellipse { Width = 20, Height = 20, Fill = new SolidColorBrush(c), Stroke = Theme.Brush(0x000000, 50), StrokeThickness = 1, VerticalAlignment = VerticalAlignment.Center });
+            var hex = new TextBox { Text = Theme.ToHex(c), IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontFamily = Theme.FontMono, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) };
+            sp.Children.Add(hex);
+            Button Small(string icon, string title, Action a)
+            {
+                var face = Inline(Icons.Make(icon, 12, Theme.TextMain, 1.8), UI.Text(title, 12, FontWeights.Medium));
+                ((FrameworkElement)((Panel)face).Children[1]).Margin = new Thickness(5, 0, 0, 0);
+                var b = Flat(face, double.NaN, 26, Theme.Brush(0x000000, 15), 8);
+                face.Margin = new Thickness(9, 0, 9, 0);
+                b.Margin = new Thickness(6, 0, 0, 0);
+                b.Click += (s, e) => { a(); canvas.Focus(); };
+                return b;
+            }
+            sp.Children.Add(Small("copy", "Copiar", () => M.CopyHex(c)));
+            sp.Children.Add(Small("pencil", "Usar", () => M.UsePickedColor()));
+            sp.Children.Add(Small("plus", "Guardar", () => M.SavePickedColor()));
+            return sp;
+        }
+
+        // ---------- Recortar una imagen ----------
+
+        FrameworkElement ImageCropBar(Annotation a)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            bool cropping = M.ImageCropId == a.Id;
+            var face = Inline(Icons.Make(cropping ? "check" : "crop", 13, cropping ? Brushes.White : Theme.TextMain, 2), UI.Text(cropping ? "Listo" : "Recortar imagen", 12, FontWeights.Medium, cropping ? Brushes.White : Theme.TextMain));
+            ((FrameworkElement)((Panel)face).Children[1]).Margin = new Thickness(6, 0, 0, 0);
+            var b = Flat(face, double.NaN, 28, cropping ? Theme.Accent : Theme.Brush(0x000000, 15));
+            face.Margin = new Thickness(10, 0, 10, 0);
+            b.Click += (s, e) =>
+            {
+                if (cropping) { M.ImageCropId = null; M.Notify(); } else M.BeginImageCrop(a.Id);
+                RebuildOptions(); canvas.Focus();
+            };
+            sp.Children.Add(b);
+            if (a.ImageCrop.HasValue)
+            {
+                var whole = Flat(UI.Text("Imagen entera", 12, FontWeights.Medium), double.NaN, 28, Theme.Brush(0x000000, 15));
+                ((FrameworkElement)whole.Content).Margin = new Thickness(10, 0, 10, 0);
+                whole.Margin = new Thickness(6, 0, 0, 0);
+                whole.Click += (s, e) => { M.ResetImageCrop(a.Id); RebuildOptions(); canvas.Focus(); };
+                sp.Children.Add(whole);
+            }
+            return sp;
         }
 
         void Add(UIElement e) { if (e is FrameworkElement f) f.Margin = new Thickness(6, 0, 0, 0); options.Children.Add(e); }
@@ -1677,12 +1835,14 @@ namespace CapturaDeL
                     // luego deja la herramienta y pasa a Seleccionar (V).
                     if (QuickPalette.Current != null) { QuickPalette.CloseCurrent(); }
                     else if (M.Eyedropping) { M.Eyedropping = false; canvas.Cursor = Cursors.Arrow; }
+                    else if (M.ImageCropId != null) { M.ImageCropId = null; M.Notify(); RebuildTop(); }
                     else if (M.CropMode) { M.CancelCrop(); canvas.FitToWindow(); }
                     else if (M.Tool != Tool.Select) { SelectTool(Tool.Select); }
                     else if (M.SelectedId != null) { M.SetSelection(null, new HashSet<Guid>()); M.Notify(); RebuildTop(); RebuildLayers(); }
                     e.Handled = true; return;
                 case Key.Enter:
-                    if (M.CropMode) { M.ApplyCrop(); canvas.FitToWindow(); e.Handled = true; }
+                    if (M.ImageCropId != null) { M.ImageCropId = null; M.Notify(); RebuildTop(); e.Handled = true; }
+                    else if (M.CropMode) { M.ApplyCrop(); canvas.FitToWindow(); e.Handled = true; }
                     else if (M.Selected?.Tool == Tool.Text) { canvas.BeginTextEdit(M.Selected, false); e.Handled = true; }
                     return;
                 case Key.Delete:
@@ -1704,7 +1864,7 @@ namespace CapturaDeL
                 case EditorKeyAction.Background: ToggleSidebar(); break;
                 case EditorKeyAction.Favorites: ToggleFavorites(); break;
                 case EditorKeyAction.Crop: ToggleCrop(); break;
-                case EditorKeyAction.Eyedropper: BeginEyedropper(); break;
+                case EditorKeyAction.Eyedropper: SelectTool(Tool.Eyedropper); break;
                 default:
                     var t = EditorKeys.ToolOf(act.Value);
                     if (t.HasValue) SelectTool(t.Value);

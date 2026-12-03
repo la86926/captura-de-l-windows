@@ -80,6 +80,7 @@ namespace CapturaDeL
             EditorKeyAction.Stamp => Tool.Stamp,
             EditorKeyAction.Formula => Tool.Formula,
             EditorKeyAction.TextGrab => Tool.TextGrab,
+            EditorKeyAction.Eyedropper => Tool.Eyedropper,
             _ => null,
         };
 
@@ -122,7 +123,7 @@ namespace CapturaDeL
             EditorKeyAction.Stamp => new EditorKey('S', "S"),
             EditorKeyAction.Formula => new EditorKey('X', "X"),
             EditorKeyAction.TextGrab => new EditorKey('I', "I"),
-            EditorKeyAction.Eyedropper => new EditorKey('P', "P"),
+            EditorKeyAction.Eyedropper => new EditorKey('U', "U"),   // la P no se usa
             _ => null,
         };
 

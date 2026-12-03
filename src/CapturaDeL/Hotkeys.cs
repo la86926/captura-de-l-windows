@@ -5,12 +5,13 @@ using System.Windows.Interop;
 
 namespace CapturaDeL
 {
-    public enum HotkeyAction { Area, Window, Fullscreen, Previous, Timer, Scrolling, Ocr, RecordVideo, RecordGif, History, ShowDesktop, DesktopIcons }
+    public enum HotkeyAction { Area, Window, Fullscreen, Previous, Timer, Scrolling, Ocr, RecordVideo, RecordGif, History, ShowDesktop, DesktopIcons, ScrollAuto }
 
     public static class HotkeyInfo
     {
         public static string Title(HotkeyAction a) => a switch
         {
+            HotkeyAction.ScrollAuto => "Captura larga automática",
             HotkeyAction.Area => "Capturar área",
             HotkeyAction.Window => "Capturar ventana",
             HotkeyAction.Fullscreen => "Capturar pantalla completa",
@@ -34,6 +35,7 @@ namespace CapturaDeL
             HotkeyAction.Previous => "undo",
             HotkeyAction.Timer => "timer",
             HotkeyAction.Scrolling => "scroll",
+            HotkeyAction.ScrollAuto => "longDown",
             HotkeyAction.Ocr => "ocr",
             HotkeyAction.RecordVideo => "video",
             HotkeyAction.RecordGif => "gif",
@@ -58,6 +60,7 @@ namespace CapturaDeL
                 HotkeyAction.RecordGif => new Shortcut('6', m),
                 HotkeyAction.Window => new Shortcut('7', m),
                 HotkeyAction.Scrolling => new Shortcut('8', m),
+                HotkeyAction.ScrollAuto => new Shortcut('L', m),
                 HotkeyAction.Ocr => new Shortcut('9', m),
                 HotkeyAction.Timer => new Shortcut('2', m),
                 HotkeyAction.History => new Shortcut('0', m),

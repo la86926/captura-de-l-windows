@@ -360,7 +360,20 @@ namespace CapturaDeL
                         break;
                     }
                 case Tool.Image:
-                    if (a.Image != null) { dc.DrawRectangle(Brushes.White, null, a.Rect); dc.DrawImage(a.Image, a.Rect); }
+                    if (a.Image != null)
+                    {
+                        if (m.ImageCropId == a.Id)
+                        {
+                            // Recortando: la imagen entera se ve tenue alrededor de lo que queda.
+                            var fr = a.FullImageRect;
+                            dc.PushOpacity(0.28);
+                            dc.DrawImage(a.Image, fr);
+                            dc.Pop();
+                            dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)), Math.Max(1, 1.2 * m.Scale)) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) }, fr);
+                        }
+                        dc.DrawRectangle(Brushes.White, null, a.Rect);
+                        dc.DrawImage(a.VisibleImage, a.Rect);
+                    }
                     break;
                 case Tool.Stamp:
                     Stamps.Draw(dc, a); break;
@@ -583,6 +596,9 @@ namespace CapturaDeL
 
         // ---------- Texto ----------
 
+        /// <summary>Tipo de letra del texto: el elegido o el de su estilo.</summary>
+        public static FontFamily FamilyOf(Annotation a) => !string.IsNullOrEmpty(a.FontName) ? new FontFamily(a.FontName) : FamilyFor(a.TextStyle);
+
         public static FontFamily FamilyFor(TextStyle s) => s switch
         {
             TextStyle.Mono or TextStyle.MonoBox => Theme.FontMono,
@@ -625,7 +641,7 @@ namespace CapturaDeL
         public static FormattedText Formatted(Annotation a)
         {
             string text = string.IsNullOrEmpty(a.Text) ? " " : a.Text;
-            var tf = new Typeface(FamilyFor(a.TextStyle), FontStyles.Normal, StrongWeight(a.TextStyle), FontStretches.Normal);
+            var tf = new Typeface(FamilyOf(a), FontStyles.Normal, StrongWeight(a.TextStyle), FontStretches.Normal);
             var ft = new FormattedText(text, Culture, FlowDirection.LeftToRight, tf, Math.Max(6, a.FontSize), new SolidColorBrush(TextColor(a)), 1.0);
             foreach (var s in a.Spans)
             {
@@ -639,6 +655,7 @@ namespace CapturaDeL
                 if (s.Strike) foreach (var d in TextDecorations.Strikethrough) deco.Add(d);
                 if (deco.Count > 0) ft.SetTextDecorations(deco, start, len);
                 if (!string.IsNullOrEmpty(s.Color)) ft.SetForegroundBrush(new SolidColorBrush(Theme.FromHexString(s.Color)), start, len);
+                if (!string.IsNullOrEmpty(s.Font)) ft.SetFontFamily(new FontFamily(s.Font), start, len);
             }
             return ft;
         }

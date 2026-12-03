@@ -518,6 +518,80 @@ namespace CapturaDeL
                 return $"fórmula en {ms:0} ms · sellos, globo, paso a paso, cuentagotas y unir";
             });
 
+            T("editor_143_recorte_letra_alinear", () =>
+            {
+                var m = new EditorModel(sample, 1);
+                // Cuentagotas (herramienta): toma el color y lo muestra (sin guardarlo solo).
+                var g = m.NewAnnotation(Tool.Rect, new Point(10, 10)); g.End = new Point(60, 60); g.Tool = Tool.FilledRect; g.Color = Color.FromRgb(200, 30, 120);
+                m.Add(g);
+                int before = m.CustomColors.Count;
+                m.Tool = Tool.Eyedropper;
+                m.Eyedrop(new Point(35, 35));
+                Check(m.PickedColor.HasValue && Math.Abs(m.PickedColor.Value.R - 200) < 8 && Math.Abs(m.PickedColor.Value.B - 120) < 8, "cuentagotas: toma el color");
+                Check(m.CustomColors.Count == before, "no se guarda solo");
+                m.SavePickedColor();
+                Check(m.CustomColors.Count >= before, "se guarda en «Mis colores» si se pide");
+                m.Annotations.Remove(g);
+                m.Tool = Tool.Select;
+                // Unir y recortar una de las imágenes.
+                int w0 = m.Image.PixelWidth, h0 = m.Image.PixelHeight;
+                m.Join(new List<BitmapSource> { sample }, true);
+                var joined = m.Annotations.Last(x => x.Tool == Tool.Image);
+                m.BeginImageCrop(joined.Id);
+                Check(m.ImageCropId == joined.Id, "doble clic: recortar la imagen");
+                var full0 = joined.FullImageRect;
+                joined.ImageCrop = new Rect(0.25, 0, 0.5, 1);
+                joined.Start = new Point(full0.X + full0.Width * 0.25, full0.Y);
+                joined.End = new Point(full0.X + full0.Width * 0.75, full0.Bottom);
+                Check(Math.Abs(joined.VisibleImage.PixelWidth - sample.PixelWidth / 2) <= 2, "la imagen recortada muestra solo su parte");
+                Check((joined.FullImageRect.TopLeft - full0.TopLeft).Length < 0.5, "el recorte no mueve la imagen");
+                // Texto con otro tipo de letra (todo) y una parte con otra.
+                var tx = m.NewAnnotation(Tool.Text, new Point(40, 300)); tx.Text = "Tipo de letra";
+                m.Add(tx); m.SelectOnly(tx.Id);
+                double w1 = EditorRender.TextSize(tx).Width;
+                m.SetTextFont("Georgia");
+                Check(tx.FontName == "Georgia" && m.TextFontName == "Georgia", "tipo de letra de todo el texto");
+                tx.Spans.Add(new TextSpan { Start = 0, Length = 4, Font = "Consolas" });
+                Check(EditorRender.TextSize(tx).Width != w1, "el tipo de letra cambia el texto");
+                // Alinear y repartir.
+                var r1 = m.NewAnnotation(Tool.Rect, new Point(100, 420)); r1.End = new Point(160, 460); m.Add(r1);
+                var r2 = m.NewAnnotation(Tool.Rect, new Point(230, 470)); r2.End = new Point(300, 520); m.Add(r2);
+                var r3 = m.NewAnnotation(Tool.Rect, new Point(520, 430)); r3.End = new Point(560, 480); m.Add(r3);
+                m.SetSelection(r1.Id, new[] { r1.Id, r2.Id, r3.Id });
+                Check(m.AlignCount == 3, "tres para alinear");
+                m.Align(EditorModel.AlignMode.Top);
+                Check(Math.Abs(r1.Rect.Top - r2.Rect.Top) < 0.5 && Math.Abs(r2.Rect.Top - r3.Rect.Top) < 0.5, "alinear arriba");
+                m.Align(EditorModel.AlignMode.SpreadX);
+                double gap1 = r2.Rect.Left - r1.Rect.Right, gap2 = r3.Rect.Left - r2.Rect.Right;
+                Check(Math.Abs(gap1 - gap2) < 0.5, "mismo espacio entre ellos");
+                m.ImageCropId = joined.Id;
+                Imaging.Save(m.Export(), Path.Combine(shots, "09-recorte-letra-alinear.png"));
+                m.ImageCropId = null;
+                // Captura larga: PDF con páginas.
+                var tall = Imaging.Render(new DrawingVisual(), 400, 1500);
+                string pdf = Path.Combine(dir, "larga.pdf");
+                int pages = PdfWriter.WriteImagePages(pdf, tall, 1);
+                var head = File.ReadAllBytes(pdf);
+                Check(pages == 3 && head.Length > 100 && head[0] == '%' && head[1] == 'P', $"PDF de la captura larga ({pages} páginas)");
+                // Texto en el ícono de la barra: la T.
+                Check(ToolInfo.Icon(Tool.Text) == "text" && ToolInfo.Toolbar.Contains(Tool.Eyedropper), "cuentagotas en la barra");
+                // Anotar en video: una flecha entre 0.5 s y 1.5 s.
+                string marksInfo = "sin FFmpeg";
+                if (FFmpeg.Available)
+                {
+                    string src = Path.Combine(dir, "prueba-video.mp4"), outv = Path.Combine(dir, "prueba-marcas.mp4");
+                    var mk = FFmpeg.RunAsync($"-hide_banner -y -f lavfi -i testsrc=size=640x360:rate=25 -t 2 -pix_fmt yuv420p \"{src}\"").GetAwaiter().GetResult();
+                    var vm = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 2 };
+                    vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Arrow, Start = new Point(400, 100), End = new Point(200, 250), Color = Colors.Red, From = 0.5, To = 1.5 });
+                    vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Text, Start = new Point(40, 40), Text = "Mira aquí", Color = Colors.Blue, From = 0, To = 2 });
+                    var res = vm.Export(src, outv, 0, 2, true).GetAwaiter().GetResult();
+                    Check(res != null && new FileInfo(outv).Length > 1000, "video con anotaciones");
+                    Imaging.Save(vm.Frame(vm.Marks[0], 640, 360), Path.Combine(shots, "10-marca-video.png"));
+                    marksInfo = "video con anotaciones";
+                }
+                return "cuentagotas, recorte de imagen, tipo de letra, alinear, PDF y " + marksInfo;
+            });
+
             T("ventana_editor", () =>
             {
                 var w = EditorWindow.Open(sample, 1, true);

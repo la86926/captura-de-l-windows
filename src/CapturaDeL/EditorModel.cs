@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 
 namespace CapturaDeL
 {
-    public enum Tool { Select, Rect, FilledRect, Ellipse, Polygon, Star, Line, Arrow, Text, Pixelate, Spotlight, Magnifier, Counter, Pencil, Highlighter, Image, Stamp, Formula, TextGrab }
+    public enum Tool { Select, Rect, FilledRect, Ellipse, Polygon, Star, Line, Arrow, Text, Pixelate, Spotlight, Magnifier, Counter, Pencil, Highlighter, Image, Stamp, Formula, TextGrab, Eyedropper }
     public enum ArrowStyle { Standard, Fancy, Curved, Double }
     public enum TextStyle { Standard, Rounded, Outlined, Mono, Box, MonoBox, RoundedBox, Bubble }
     public enum BlurMode { Pixelate, Secure, Smooth, Blackout }
@@ -21,7 +21,7 @@ namespace CapturaDeL
     public static class ToolInfo
     {
         /// <summary>Herramientas de la barra (igual que en Mac). El rectángulo relleno se elige con «Relleno».</summary>
-        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Ellipse, Tool.Rect, Tool.Polygon, Tool.Star, Tool.Line, Tool.Arrow, Tool.Text, Tool.Formula, Tool.Stamp, Tool.Pixelate, Tool.Spotlight, Tool.Magnifier, Tool.Counter, Tool.Pencil, Tool.Highlighter, Tool.TextGrab };
+        public static readonly Tool[] Toolbar = { Tool.Select, Tool.Ellipse, Tool.Rect, Tool.Polygon, Tool.Star, Tool.Line, Tool.Arrow, Tool.Text, Tool.Formula, Tool.Stamp, Tool.Pixelate, Tool.Spotlight, Tool.Magnifier, Tool.Counter, Tool.Pencil, Tool.Highlighter, Tool.TextGrab, Tool.Eyedropper };
 
         public static string Title(Tool t) => t switch
         {
@@ -29,7 +29,7 @@ namespace CapturaDeL
             Tool.Ellipse => "Elipse", Tool.Polygon => "Polígono", Tool.Star => "Estrella", Tool.Line => "Línea", Tool.Arrow => "Flecha", Tool.Text => "Texto",
             Tool.Pixelate => "Ocultar", Tool.Spotlight => "Foco", Tool.Magnifier => "Lupa", Tool.Counter => "Números", Tool.Pencil => "Dibujar",
             Tool.Highlighter => "Resaltador", Tool.Image => "Imagen",
-            Tool.Stamp => "Sellos", Tool.Formula => "Fórmula", Tool.TextGrab => "Copiar texto", _ => t.ToString(),
+            Tool.Stamp => "Sellos", Tool.Formula => "Fórmula", Tool.TextGrab => "Copiar texto", Tool.Eyedropper => "Cuentagotas", _ => t.ToString(),
         };
 
         public static string Icon(Tool t) => t switch
@@ -38,12 +38,12 @@ namespace CapturaDeL
             Tool.Polygon => "polygon", Tool.Star => "star7", Tool.Magnifier => "magnifier",
             Tool.Line => "line", Tool.Arrow => "arrow", Tool.Text => "text", Tool.Pixelate => "pixelate",
             Tool.Spotlight => "spotlight", Tool.Counter => "counter", Tool.Pencil => "pencil", Tool.Highlighter => "highlighter",
-            Tool.Stamp => "stamp", Tool.Formula => "formula", Tool.TextGrab => "textGrab",
+            Tool.Stamp => "stamp", Tool.Formula => "formula", Tool.TextGrab => "textGrab", Tool.Eyedropper => "eyedropper",
             _ => "image",
         };
 
         public static bool UsesWidth(Tool t) => t is Tool.Rect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Arrow or Tool.Pencil or Tool.Highlighter or Tool.Counter or Tool.Magnifier;
-        public static bool UsesColor(Tool t) => !(t is Tool.Select or Tool.Pixelate or Tool.Spotlight or Tool.Image or Tool.TextGrab);
+        public static bool UsesColor(Tool t) => !(t is Tool.Select or Tool.Pixelate or Tool.Spotlight or Tool.Image or Tool.TextGrab or Tool.Eyedropper);
         public static bool CanFill(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star;
 
         public static string Title(ArrowStyle s) => s switch { ArrowStyle.Fancy => "Elegante", ArrowStyle.Curved => "Curva", ArrowStyle.Double => "Doble", _ => "Normal" };
@@ -129,6 +129,8 @@ namespace CapturaDeL
         public bool Underline { get; set; }
         public bool Strike { get; set; }
         public string Color { get; set; }
+        /// <summary>Tipo de letra propio de esta parte (nombre de la familia).</summary>
+        public string Font { get; set; }
         public TextSpan Clone() => (TextSpan)MemberwiseClone();
     }
 
@@ -165,6 +167,35 @@ namespace CapturaDeL
         public double Zoom = 2.5;     // lupa: aumento
         public Guid? GroupId;         // elementos agrupados se eligen y mueven juntos
         public bool Locked;           // bloqueado: no se mueve ni se elige con un clic
+        public string FontName;       // texto: tipo de letra (null = el del estilo)
+        public Rect? ImageCrop;       // imagen: parte visible (0…1 de la imagen original; null = toda)
+
+        /// <summary>La imagen tal como se ve (con su recorte).</summary>
+        public BitmapSource VisibleImage
+        {
+            get
+            {
+                if (Image == null || !ImageCrop.HasValue) return Image;
+                var c = ImageCrop.Value;
+                int W = Image.PixelWidth, H = Image.PixelHeight;
+                var r = Imaging.Clamp(new Int32Rect((int)Math.Round(c.X * W), (int)Math.Round(c.Y * H), (int)Math.Round(c.Width * W), (int)Math.Round(c.Height * H)), W, H);
+                if (r.Width < 1 || r.Height < 1) return Image;
+                return new CroppedBitmap(Image, r);
+            }
+        }
+
+        /// <summary>Dónde quedaría la imagen entera (sin recorte), con el mismo tamaño en pantalla.</summary>
+        public Rect FullImageRect
+        {
+            get
+            {
+                var r = Rect;
+                if (!ImageCrop.HasValue || ImageCrop.Value.Width <= 0 || ImageCrop.Value.Height <= 0) return r;
+                var c = ImageCrop.Value;
+                double fw = r.Width / c.Width, fh = r.Height / c.Height;
+                return new Rect(r.X - c.X * fw, r.Y - c.Y * fh, fw, fh);
+            }
+        }
 
         public Annotation Clone()
         {
@@ -590,6 +621,7 @@ namespace CapturaDeL
                     TextBoxRound = a.BoxRound ?? ToolInfo.DefaultBoxRound(a.TextStyle);
                     TextBoxColor = a.BoxColor;
                     TextOutline = a.OutlineSize ?? 0.085;
+                    TextFontName = a.FontName;
                     break;
                 case Tool.Arrow: ArrowStyle = a.ArrowStyle; break;
                 case Tool.Pixelate: BlurMode = a.BlurMode; BlurIntensity = a.Intensity; break;
@@ -688,6 +720,157 @@ namespace CapturaDeL
             HUD.Toast($"#{px[2]:X2}{px[1]:X2}{px[0]:X2} agregado a «Mis colores»", "eyedropper");
         }
 
+        /// <summary>Cuentagotas (herramienta): toma el color del punto sin guardarlo; luego se copia, se usa o se guarda.</summary>
+        public void Eyedrop(Point p)
+        {
+            var img = Export();
+            var L = Layout();
+            int x = (int)Math.Floor(p.X + L.Origin.X), y = (int)Math.Floor(p.Y + L.Origin.Y);
+            if (x < 0 || y < 0 || x >= img.PixelWidth || y >= img.PixelHeight) return;
+            var px = new byte[4];
+            new FormatConvertedBitmap(new CroppedBitmap(img, new Int32Rect(x, y, 1, 1)), PixelFormats.Bgra32, null, 0).CopyPixels(px, 4, 0);
+            PickedColor = Color.FromRgb(px[2], px[1], px[0]);
+            OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Guarda el color tomado en «Mis colores».</summary>
+        public void SavePickedColor()
+        {
+            if (!PickedColor.HasValue) return;
+            AddCustomColor(PickedColor.Value, false);
+            HUD.Toast("Guardado en «Mis colores»", "eyedropper");
+            OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Usa el color tomado para dibujar.</summary>
+        public void UsePickedColor()
+        {
+            if (!PickedColor.HasValue) return;
+            Color = PickedColor.Value;
+            HUD.Toast("Color listo para dibujar", "eyedropper");
+            NotifyOptions();
+        }
+
+        // ---------- Recortar una imagen ----------
+
+        /// <summary>Empieza a recortar una imagen (agregada o unida): sus tiradores recortan.</summary>
+        public void BeginImageCrop(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null || a.Tool != Tool.Image || a.Image == null) return;
+            if (a.Locked) { HUD.Toast("Está fijada como fondo", "lock", "Desbloquéala en Capas para recortarla"); return; }
+            SelectOnly(id);
+            ImageCropId = id;
+            Changed?.Invoke(); OptionsChanged?.Invoke();
+        }
+
+        /// <summary>Vuelve a mostrar la imagen entera (en el mismo lugar y del mismo tamaño en pantalla).</summary>
+        public void ResetImageCrop(Guid id)
+        {
+            var a = Annotations.FirstOrDefault(x => x.Id == id);
+            if (a == null || !a.ImageCrop.HasValue) return;
+            PushUndo();
+            var full = a.FullImageRect;
+            a.ImageCrop = null;
+            a.Start = full.TopLeft; a.End = full.BottomRight;
+            Changed?.Invoke(); OptionsChanged?.Invoke();
+        }
+
+        // ---------- Tipo de letra ----------
+
+        /// <summary>Tipo de letra de los textos elegidos (todo el texto) y de los nuevos.</summary>
+        public void SetTextFont(string family)
+        {
+            TextFontName = family;
+            var ids = new HashSet<Guid>(SelectionIds);
+            var list = Annotations.Where(a => ids.Contains(a.Id) && a.Tool == Tool.Text).ToList();
+            if (list.Count > 0)
+            {
+                PushUndo();
+                foreach (var a in list) { a.FontName = family; foreach (var s in a.Spans) s.Font = null; }
+            }
+            NotifyOptions();
+        }
+
+        // ---------- Alinear y repartir ----------
+
+        public enum AlignMode { Left, CenterX, Right, Top, CenterY, Bottom, SpreadX, SpreadY }
+
+        static Rect VisualBox(Annotation a)
+        {
+            var b = a.Bounds();
+            if (!a.IsRotated) return b;
+            var pts = new[] { b.TopLeft, b.TopRight, b.BottomLeft, b.BottomRight }.Select(a.ToWorld).ToList();
+            double x0 = pts.Min(q => q.X), x1 = pts.Max(q => q.X), y0 = pts.Min(q => q.Y), y1 = pts.Max(q => q.Y);
+            return new Rect(x0, y0, x1 - x0, y1 - y0);
+        }
+
+        /// <summary>Los elegidos por unidades (un grupo cuenta como uno), con su caja.</summary>
+        List<(List<Annotation> items, Rect box)> AlignUnits()
+        {
+            var ids = new HashSet<Guid>(SelectionIds);
+            var units = new List<(List<Annotation> items, Rect box)>();
+            var byGroup = new Dictionary<Guid, int>();
+            foreach (var a in Annotations)
+            {
+                if (!ids.Contains(a.Id) || a.Locked) continue;
+                var box = VisualBox(a);
+                if (a.GroupId.HasValue && byGroup.TryGetValue(a.GroupId.Value, out int u))
+                {
+                    var cur = units[u]; cur.items.Add(a); cur.box.Union(box); units[u] = (cur.items, cur.box);
+                }
+                else
+                {
+                    if (a.GroupId.HasValue) byGroup[a.GroupId.Value] = units.Count;
+                    units.Add((new List<Annotation> { a }, box));
+                }
+            }
+            return units;
+        }
+
+        /// <summary>¿Cuántas cosas se pueden alinear? (Dos o más; para repartir, tres o más.)</summary>
+        public int AlignCount => SelectionIds.Count < 2 ? 0 : AlignUnits().Count;
+
+        public void Align(AlignMode mode)
+        {
+            var units = AlignUnits();
+            if (units.Count < 2) return;
+            if ((mode == AlignMode.SpreadX || mode == AlignMode.SpreadY) && units.Count < 3) return;
+            var all = units[0].box;
+            foreach (var u in units) all.Union(u.box);
+            var shifts = new List<(List<Annotation> items, Vector d)>();
+            switch (mode)
+            {
+                case AlignMode.Left: foreach (var u in units) shifts.Add((u.items, new Vector(all.Left - u.box.Left, 0))); break;
+                case AlignMode.CenterX: foreach (var u in units) shifts.Add((u.items, new Vector(all.X + all.Width / 2 - (u.box.X + u.box.Width / 2), 0))); break;
+                case AlignMode.Right: foreach (var u in units) shifts.Add((u.items, new Vector(all.Right - u.box.Right, 0))); break;
+                case AlignMode.Top: foreach (var u in units) shifts.Add((u.items, new Vector(0, all.Top - u.box.Top))); break;
+                case AlignMode.CenterY: foreach (var u in units) shifts.Add((u.items, new Vector(0, all.Y + all.Height / 2 - (u.box.Y + u.box.Height / 2)))); break;
+                case AlignMode.Bottom: foreach (var u in units) shifts.Add((u.items, new Vector(0, all.Bottom - u.box.Bottom))); break;
+                default:
+                    {
+                        // Mismo espacio entre una y otra (las de los extremos no se mueven).
+                        bool horiz = mode == AlignMode.SpreadX;
+                        var sorted = units.OrderBy(u => horiz ? u.box.X + u.box.Width / 2 : u.box.Y + u.box.Height / 2).ToList();
+                        double total = sorted.Sum(u => horiz ? u.box.Width : u.box.Height);
+                        double span = horiz ? sorted.Last().box.Right - sorted[0].box.Left : sorted.Last().box.Bottom - sorted[0].box.Top;
+                        double gap = (span - total) / (sorted.Count - 1);
+                        double pos = horiz ? sorted[0].box.Left : sorted[0].box.Top;
+                        foreach (var u in sorted)
+                        {
+                            double cur = horiz ? u.box.Left : u.box.Top;
+                            shifts.Add((u.items, horiz ? new Vector(pos - cur, 0) : new Vector(0, pos - cur)));
+                            pos += (horiz ? u.box.Width : u.box.Height) + gap;
+                        }
+                        break;
+                    }
+            }
+            if (!shifts.Any(s => Math.Abs(s.d.X) > 0.01 || Math.Abs(s.d.Y) > 0.01)) return;
+            PushUndo();
+            foreach (var s in shifts) foreach (var a in s.items) a.Move(s.d.X, s.d.Y);
+            Changed?.Invoke();
+        }
+
         /// <summary>Copia el código de un color (p. ej. «#FF2D2D»).</summary>
         public void CopyHex(Color c)
         {
@@ -746,7 +929,8 @@ namespace CapturaDeL
             CropDraft = FullRect;
             Tool = Tool.Select;
             SelectOnly(placed[placed.Count - 1].Id);
-            HUD.Toast(imgs.Count == 1 ? "Captura unida" : imgs.Count + " capturas unidas", horizontal ? "splitH" : "splitV");
+            HUD.Toast(imgs.Count == 1 ? "Captura unida" : imgs.Count + " capturas unidas", horizontal ? "splitH" : "splitV",
+                "Se mueven con Mover (V); con las demás herramientas quedan de fondo. Doble clic: recortar", 4);
             Changed?.Invoke();
             OptionsChanged?.Invoke();
         }
@@ -772,7 +956,7 @@ namespace CapturaDeL
         {
             var imgs = Annotations.Where(a => a.Tool == Tool.Image && !a.Hidden && a.Image != null).ToList();
             if (imgs.Count == 0) return (Image, "b" + ImageVersion);
-            string key = "c" + ImageVersion + "|" + string.Join(";", imgs.Select(a => $"{a.Id.ToString().Substring(0, 8)}{(int)a.Rect.X},{(int)a.Rect.Y},{(int)a.Rect.Width},{(int)a.Rect.Height},{(int)a.Rotation}"));
+            string key = "c" + ImageVersion + "|" + string.Join(";", imgs.Select(a => $"{a.Id.ToString().Substring(0, 8)}{a.ImageCrop}{(int)a.Rect.X},{(int)a.Rect.Y},{(int)a.Rect.Width},{(int)a.Rect.Height},{(int)a.Rotation}"));
             if (pixelKey == key && pixelImg != null) return (pixelImg, key);
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
@@ -782,7 +966,7 @@ namespace CapturaDeL
                 {
                     bool rot = a.IsRotated;
                     if (rot) { var p = a.Pivot; dc.PushTransform(new RotateTransform(a.Rotation, p.X, p.Y)); }
-                    dc.DrawImage(a.Image, a.Rect);
+                    dc.DrawImage(a.VisibleImage, a.Rect);
                     if (rot) dc.Pop();
                 }
             }
@@ -850,9 +1034,10 @@ namespace CapturaDeL
             set
             {
                 if (value != Tool.Select && value != tool) SelectedId = null;
+                if (value != tool) ImageCropId = null;
                 tool = value == Tool.FilledRect ? Tool.Rect : value;
                 if (FavoriteTemplate != null && FavoriteTemplate.Tool != tool && !(FavoriteTemplate.Tool == Tool.FilledRect && tool == Tool.Rect)) FavoriteTemplate = null;
-                if (tool != Tool.Select && tool != Tool.Image) LastDrawTool = tool;
+                if (tool != Tool.Select && tool != Tool.Image && tool != Tool.Eyedropper) LastDrawTool = tool;
                 OptionsChanged?.Invoke();
                 Changed?.Invoke();
             }
@@ -885,6 +1070,12 @@ namespace CapturaDeL
         public double StampSizePt = 44;
         /// <summary>Cuentagotas: el próximo clic en la captura toma su color.</summary>
         public bool Eyedropping;
+        /// <summary>Cuentagotas (herramienta): el último color tomado.</summary>
+        public Color? PickedColor;
+        /// <summary>Imagen que se está recortando (sus tiradores recortan en lugar de agrandar).</summary>
+        public Guid? ImageCropId;
+        /// <summary>Tipo de letra de los textos nuevos (null = el del estilo).</summary>
+        public string TextFontName;
         public double RectRadius = 4;
         public double PolygonSides = 5;
         public double StarPoints = 5;
@@ -1010,7 +1201,7 @@ namespace CapturaDeL
                 CounterStyle = CounterStyle, Zoom = MagnifierZoom,
                 Sides = (int)Math.Round(t == Tool.Star ? StarPoints : PolygonSides), StarRatio = StarRatio,
             };
-            if (t == Tool.Text) { a.BoxRound = TextBoxRound; a.BoxColor = TextBoxColor; a.OutlineSize = TextOutline; }
+            if (t == Tool.Text) { a.BoxRound = TextBoxRound; a.BoxColor = TextBoxColor; a.OutlineSize = TextOutline; a.FontName = TextFontName; }
             if (t == Tool.Pencil || t == Tool.Highlighter) a.Points.Add(p);
             if (t == Tool.Counter) a.Number = NextCounterNumber();
             return a;
@@ -1599,6 +1790,7 @@ namespace CapturaDeL
                 ["boxColor"] = TextBoxColor.HasValue ? Theme.ToHex(TextBoxColor.Value) : "", ["outline"] = TextOutline,
                 ["magZoom"] = MagnifierZoom, ["magShape"] = MagnifierShape.ToString(), ["magDetached"] = MagnifierDetached,
                 ["counterArrows"] = CounterArrows, ["stamp"] = StampGlyph, ["stampSize"] = StampSizePt,
+                ["font"] = TextFontName ?? "",
                 ["linkOpacity"] = CounterLinkOpacity, ["linkColor"] = CounterLinkColor.HasValue ? Theme.ToHex(CounterLinkColor.Value) : "",
             };
             return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(o));
@@ -1636,6 +1828,7 @@ namespace CapturaDeL
             if (S("stamp") != null && Stamps.All.Contains(S("stamp"))) StampGlyph = S("stamp");
             StampSizePt = N("stampSize") ?? StampSizePt;
             CounterLinkOpacity = N("linkOpacity") ?? CounterLinkOpacity;
+            if (S("font") != null) TextFontName = S("font") == "" ? null : S("font");
             if (S("linkColor") != null) CounterLinkColor = S("linkColor") == "" ? (Color?)null : Theme.FromHexString(S("linkColor"));
         }
 
