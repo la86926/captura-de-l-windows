@@ -37,7 +37,7 @@ namespace CapturaDeL
         /// <summary>Fotogramas seguidos sin cambio mientras el automático baja de verdad (puntero dentro): al llegar a 8, terminó la página.</summary>
         int stillWhileAuto;
 
-        /// <summary>Dónde estaba el puntero al empezar: mientras no se mueva, el automático baja aunque esté fuera del área.</summary>
+        /// <summary>Dónde estaba el puntero al activar «Auto»: mientras no se mueva, baja aunque esté fuera del área.</summary>
         SD.Point startMouse;
         bool mouseMovedSinceStart;
 
@@ -95,12 +95,6 @@ namespace CapturaDeL
                 if (Active && (DateTime.Now - startedAt).TotalSeconds > 0.3) Cancel();
             });
             Tick();
-            // Por defecto empieza a bajar sola (aunque el mouse quede quieto).
-            startMouse = Native.CursorPhysical();
-            mouseMovedSinceStart = false;
-            var go = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-            go.Tick += (o, e) => { go.Stop(); if (Active && !auto) SetAuto(1); };
-            go.Start();
         }
 
         /// <summary>Esconde las ventanas de Captura de L (Ajustes, editor, fijadas…) que tapan el área.</summary>
@@ -240,6 +234,10 @@ namespace CapturaDeL
         {
             if (auto && autoDir == dir) auto = false; else { auto = true; autoDir = dir; }
             stillWhileAuto = 0;
+            // Al activarlo empieza a bajar enseguida, aunque el mouse siga quieto (sobre la barra);
+            // en cuanto se mueve: dentro del área sigue, fuera se pausa.
+            startMouse = Native.CursorPhysical();
+            mouseMovedSinceStart = false;
             wheelCarry = 0;
             if (downBtn != null) downBtn.Background = auto && autoDir > 0 ? Theme.AccentSoft : null;
             if (upBtn != null) upBtn.Background = auto && autoDir < 0 ? Theme.AccentSoft : null;
