@@ -11,27 +11,32 @@ using System.Linq;
 
 namespace CapturaDeL
 {
-    /// <summary>Editor de video sencillo: ver, recortar el inicio y el final, quitar el audio y exportar a MP4 o GIF.</summary>
+    /// <summary>Editor de video: cortar, recortar, mover trozos (con imán), anotar, quitar el audio y exportar a MP4 o GIF.</summary>
     public class VideoEditorWindow : Window
     {
         readonly string path;
         readonly MediaElement player = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Stop, Stretch = Stretch.Uniform };
-        readonly Slider position, startS, endS;
         readonly TextBlock times;
         readonly DispatcherTimer tick;
         double duration;
         bool playing, mute;
         Button playBtn;
         readonly VideoMarksModel marks = new VideoMarksModel();
+        readonly VideoCutModel cut = new VideoCutModel();
         VideoMarksLayer marksLayer;
-        VideoMarksTimeline timeline;
+        VideoTimelineView timeline;
         StackPanel marksBar;
         TextBox markText;
         TextBlock markTimes, fadeLabel;
         List<Button> animBtns = new List<Button>();
+        List<Button> kindBtns = new List<Button>();
         Slider fadeSlider;
         bool syncingMarks;
-        Button annotateBtn, marksPlayBtn;
+        Button annotateBtn, cutBtn, trimBtn, magnetBtn;
+        // Reproducción por trozos: en qué trozo va (-1 = en un hueco negro) y desde cuándo corre el hueco.
+        int curSeg = -1, nextSeg = -1;
+        double gapT0;
+        readonly System.Diagnostics.Stopwatch gapClock = new System.Diagnostics.Stopwatch();
 
         public static void Open(string file)
         {
@@ -46,7 +51,7 @@ namespace CapturaDeL
             path = file;
             Title = "Editor de video — Captura de L";
             Icon = AppInfo.IconImage;
-            Width = 900; Height = 640; MinWidth = 620; MinHeight = 420;
+            Width = 1000; Height = 720; MinWidth = 700; MinHeight = 480;
             Background = Brushes.White;
             FontFamily = Theme.Font;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -54,48 +59,51 @@ namespace CapturaDeL
             var root = new DockPanel();
             var bottom = new StackPanel { Margin = new Thickness(16, 8, 16, 14) };
             DockPanel.SetDock(bottom, Dock.Bottom);
+
+            // Barra de la línea de tiempo: reproducir, tiempo, cortar, recortar, imán y zoom.
+            var tbar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var tl = new StackPanel { Orientation = Orientation.Horizontal };
+            playBtn = UI.IconBtn("play", "Reproducir / pausa (Espacio)", TogglePlay, 18);
+            tl.Children.Add(playBtn);
+            times = UI.Text("", 12, null, Theme.TextSoft);
+            times.Margin = new Thickness(8, 0, 0, 0);
+            tl.Children.Add(times);
+            var tr = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            cutBtn = UI.Btn("Cortar", () => ToggleTool(TimelineTool.Cut), "Pill", "scissors");
+            UI.Tip(cutBtn, "Cortar (Ctrl+T)");
+            trimBtn = UI.Btn("Recortar", () => ToggleTool(TimelineTool.Trim), "Pill", "trimtool");
+            trimBtn.Margin = new Thickness(6, 0, 0, 0);
+            magnetBtn = UI.Btn("Imán", () => { cut.Magnet = !cut.Magnet; SyncTools(); }, "Pill", "magnet");
+            magnetBtn.Margin = new Thickness(6, 0, 0, 0);
+            tr.Children.Add(cutBtn); tr.Children.Add(trimBtn); tr.Children.Add(magnetBtn);
+            tr.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(10, 4, 6, 4) });
+            tr.Children.Add(UI.IconBtn("zoomout", "", () => timeline.ZoomStep(1 / 1.6), 16));
+            tr.Children.Add(UI.IconBtn("magnifier", "", () => timeline.ZoomStep(1.6), 16));
+            tr.Children.Add(UI.IconBtn("widen", "", () => timeline.Fit(), 16));
+            DockPanel.SetDock(tr, Dock.Right);
+            tbar.Children.Add(tr);
+            tbar.Children.Add(tl);
+            bottom.Children.Add(tbar);
+
+            timeline = new VideoTimelineView(cut, marks) { Margin = new Thickness(-8, 0, -8, 0) };
+            timeline.Seek = Seek;
+            bottom.Children.Add(timeline);
+
             marksBar = BuildMarksBar();
             marksBar.Visibility = Visibility.Collapsed;
+            marksBar.Margin = new Thickness(0, 10, 0, 0);
             bottom.Children.Add(marksBar);
-
-            position = UI.Slider(0, 1, 0, v => { if (!syncing) player.Position = TimeSpan.FromSeconds(v); }, double.NaN);
-            position.HorizontalAlignment = HorizontalAlignment.Stretch;
-            bottom.Children.Add(position);
-
-            var trimRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-            trimRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            trimRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            trimRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            trimRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var l1 = UI.Text("Inicio", 12.5, null, Theme.TextSoft); l1.Margin = new Thickness(0, 0, 8, 0);
-            trimRow.Children.Add(l1);
-            startS = UI.Slider(0, 1, 0, v => { if (endS != null && v > endS.Value - 0.1) startS.Value = Math.Max(0, endS.Value - 0.1); UpdateTimes(); player.Position = TimeSpan.FromSeconds(startS.Value); }, double.NaN);
-            startS.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Grid.SetColumn(startS, 1); trimRow.Children.Add(startS);
-            var l2 = UI.Text("Final", 12.5, null, Theme.TextSoft); l2.Margin = new Thickness(16, 0, 8, 0);
-            Grid.SetColumn(l2, 2); trimRow.Children.Add(l2);
-            endS = UI.Slider(0, 1, 1, v => { if (v < startS.Value + 0.1) endS.Value = startS.Value + 0.1; UpdateTimes(); }, double.NaN);
-            endS.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Grid.SetColumn(endS, 3); trimRow.Children.Add(endS);
-            // Al recortar se apaga «Anotar»: así no se dibuja nada por accidente.
-            startS.PreviewMouseLeftButtonDown += (s, e) => { if (marks != null && marks.Editing) ToggleAnnotate(); };
-            endS.PreviewMouseLeftButtonDown += (s, e) => { if (marks != null && marks.Editing) ToggleAnnotate(); };
-            bottom.Children.Add(trimRow);
 
             var actions = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
             var left = new StackPanel { Orientation = Orientation.Horizontal };
-            playBtn = UI.IconBtn("play", "Reproducir / pausa (Espacio)", TogglePlay, 18);
-            left.Children.Add(playBtn);
-            times = UI.Text("", 12.5, null, Theme.TextSoft);
-            times.Margin = new Thickness(8, 0, 12, 0);
-            left.Children.Add(times);
-            left.Children.Add(UI.Switch(false, on => { mute = on; player.IsMuted = on; }));
-            var ml = UI.Text("Sin audio", 12.5); ml.Margin = new Thickness(6, 0, 0, 0);
-            left.Children.Add(ml);
             // Anotar: flechas, rectángulos y textos que aparecen entre dos segundos.
             annotateBtn = UI.Btn("Anotar", ToggleAnnotate, "Pill", "pencil");
-            annotateBtn.Margin = new Thickness(14, 0, 0, 0);
             left.Children.Add(annotateBtn);
+            var sw = UI.Switch(false, on => { mute = on; player.IsMuted = on; });
+            sw.Margin = new Thickness(14, 0, 0, 0);
+            left.Children.Add(sw);
+            var ml = UI.Text("Sin audio", 12.5); ml.Margin = new Thickness(6, 0, 0, 0);
+            left.Children.Add(ml);
             actions.Children.Add(left);
             var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             right.Children.Add(UI.Btn("Copiar", () => Export("mp4", true), "Pill", "copy"));
@@ -111,53 +119,236 @@ namespace CapturaDeL
             marks.OpenEditor = m => OpenOverlayEditor(m);
             marksLayer = new VideoMarksLayer(marks);
             marksLayer.EditText += () => Dispatcher.BeginInvoke(new Action(() => { markText?.Focus(); markText?.SelectAll(); }));
-            var stage = new Grid();
+            var stage = new Grid { ClipToBounds = true };
             stage.Children.Add(player);
             stage.Children.Add(marksLayer);
+            stage.SizeChanged += (s, e) => UpdateZoom();
             root.Children.Add(new Border { Background = Theme.Brush(0x111114), Child = stage, Margin = new Thickness(16, 16, 16, 0), CornerRadius = new CornerRadius(10) });
-            marks.Changed += () => { marksLayer.InvalidateVisual(); timeline?.InvalidateMeasure(); timeline?.InvalidateVisual(); SyncMarksBar(); };
+            marks.Changed += Refresh;
+            cut.Committed += () => { marks.Duration = cut.Total; Seek(Math.Min(marks.Current, cut.Total)); SyncTools(); };
             Content = root;
 
             player.MediaOpened += (s, e) =>
             {
+                if (cut.Segments.Count > 0) return;
                 duration = player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan.TotalSeconds : FFmpeg.Duration(path);
-                position.Maximum = Math.Max(0.1, duration);
-                startS.Maximum = Math.Max(0.1, duration);
-                endS.Maximum = Math.Max(0.1, duration);
-                endS.Value = duration;
-                marks.Duration = Math.Max(0.1, duration);
+                duration = Math.Max(0.1, duration);
+                cut.Reset(duration);
+                marks.Duration = duration;
                 if (player.NaturalVideoWidth > 0) marks.VideoSize = new Size(player.NaturalVideoWidth, player.NaturalVideoHeight);
-                UpdateTimes();
+                curSeg = 0;
+                Refresh();
+                _ = cut.LoadThumbs(path, duration, () => Dispatcher.BeginInvoke(new Action(() => timeline.InvalidateVisual())));
             };
-            player.MediaEnded += (s, e) => { player.Pause(); playing = false; player.Position = TimeSpan.FromSeconds(startS.Value); UpdatePlayIcon(); };
+            player.MediaEnded += (s, e) => { if (playing) Advance(); };
             player.Source = new Uri(path);
             player.Play(); player.Pause();
-            tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-            tick.Tick += (s, e) =>
-            {
-                double now = player.Position.TotalSeconds;
-                if (Math.Abs(now - marks.Current) > 0.001) { marks.Current = now; marksLayer.InvalidateVisual(); timeline?.InvalidateVisual(); }
-                if (!playing) return;
-                syncing = true;
-                position.Value = player.Position.TotalSeconds;
-                syncing = false;
-                if (player.Position.TotalSeconds >= endS.Value) { player.Pause(); playing = false; UpdatePlayIcon(); }
-                UpdateTimes();
-            };
+            tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+            tick.Tick += (s, e) => PlayTick();
             tick.Start();
-            KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Space && !(Keyboard.FocusedElement is TextBox)) { TogglePlay(); e.Handled = true; } };
+            PreviewKeyDown += OnKeys;
+            SourceInitialized += (s, e) =>
+            {
+                // Rueda horizontal del mouse (la del pulgar del MX Master): zoom de la línea de tiempo.
+                var src = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+                src?.AddHook(WndProc);
+            };
             Closed += (s, e) => { tick.Stop(); player.Close(); };
+            SyncTools();
         }
 
-        bool syncing;
+        IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_MOUSEHWHEEL = 0x020E;
+            if (msg == WM_MOUSEHWHEEL && timeline != null && timeline.IsVisible)
+            {
+                int delta = (short)((long)wParam >> 16 & 0xFFFF);
+                long lp = (long)lParam;
+                var screen = new Point((short)(lp & 0xFFFF), (short)(lp >> 16 & 0xFFFF));
+                var p = timeline.PointFromScreen(screen);
+                if (p.X >= 0 && p.Y >= 0 && p.X <= timeline.ActualWidth && p.Y <= timeline.ActualHeight)
+                {
+                    timeline.HorizontalWheel(delta, p);
+                    handled = true;
+                }
+            }
+            return IntPtr.Zero;
+        }
+
+        /// <summary>Teclas del editor de video (solo aquí): Ctrl+W cierra, Ctrl+T corta, Esc apaga la herramienta (nunca cierra).</summary>
+        void OnKeys(object sender, KeyEventArgs e)
+        {
+            bool typing = Keyboard.FocusedElement is TextBox;
+            var mods = Keyboard.Modifiers;
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (mods == ModifierKeys.Control)
+            {
+                if (key == Key.W) { Close(); e.Handled = true; return; }
+                if (key == Key.T) { ToggleTool(TimelineTool.Cut); e.Handled = true; return; }
+                if (key == Key.Z && !typing) { cut.Undo(); e.Handled = true; return; }
+                return;
+            }
+            if (key == Key.Escape)
+            {
+                if (typing) marksLayer.Focus();
+                Escape();
+                e.Handled = true;
+                return;
+            }
+            if (typing || mods != ModifierKeys.None) return;
+            if (key == Key.Space) { TogglePlay(); e.Handled = true; }
+            else if (key == Key.Delete || key == Key.Back) { if (marks.Selected != null) marks.DeleteSelected(); else cut.DeleteSelected(); Refresh(); e.Handled = true; }
+        }
+
+        /// <summary>Esc: apaga la herramienta (de anotar y de la línea de tiempo) y quita la selección.</summary>
+        void Escape()
+        {
+            marks.Kind = null;
+            cut.Tool = TimelineTool.None;
+            marks.Selected = null;
+            cut.Selected = null;
+            SyncTools();
+            Refresh();
+        }
+
+        /// <summary>Cortar o Recortar: otro clic (o Esc) la apaga. Mientras están activas no se anota.</summary>
+        void ToggleTool(TimelineTool k)
+        {
+            cut.Tool = cut.Tool == k ? TimelineTool.None : k;
+            if (cut.Tool != TimelineTool.None)
+            {
+                if (marks.Editing) ToggleAnnotate();
+                marks.Kind = null;
+            }
+            SyncTools();
+            Refresh();
+        }
+
+        void SyncTools()
+        {
+            void On(Button b, bool on) { if (b == null) return; if (on) b.Background = Theme.AccentSoft; else b.ClearValue(BackgroundProperty); }
+            On(cutBtn, cut.Tool == TimelineTool.Cut);
+            On(trimBtn, cut.Tool == TimelineTool.Trim);
+            On(magnetBtn, cut.Magnet);
+            On(annotateBtn, marks.Editing);
+            if (annotateBtn != null) annotateBtn.IsEnabled = cut.Tool != TimelineTool.Trim;
+            foreach (var kb in kindBtns) kb.Background = marks.Kind != null && (VideoMarkKind)kb.Tag == marks.Kind ? Theme.AccentSoft : Brushes.Transparent;
+        }
+
+        void Refresh()
+        {
+            marksLayer?.InvalidateVisual();
+            timeline?.InvalidateMeasure();
+            timeline?.InvalidateVisual();
+            SyncMarksBar();
+            UpdateZoom();
+            UpdateTimes();
+        }
+
+        /// <summary>Vista previa del zoom: entre sus dos tiempos se ve ampliado de verdad (como saldrá al exportar).</summary>
+        void UpdateZoom()
+        {
+            var z = marks.Marks.LastOrDefault(m => m.Kind == VideoMarkKind.Zoom && marks.Visible(m) && !(marks.Editing && (marks.Selected == m.Id || marks.Kind == VideoMarkKind.Zoom)));
+            marks.ZoomPreviewing = z?.Id;
+            double W = player.ActualWidth, H = player.ActualHeight, vw = marks.VideoSize.Width, vh = marks.VideoSize.Height;
+            if (z == null || W <= 0 || H <= 0 || vw <= 0 || vh <= 0) { player.RenderTransform = Transform.Identity; player.Clip = null; return; }
+            double k = Math.Min(W / vw, H / vh);
+            var vr = new Rect((W - vw * k) / 2, (H - vh * k) / 2, vw * k, vh * k);
+            var zr = marks.ZoomRect(z);
+            double sc = vw / Math.Max(1, zr.Width);
+            var m2 = Matrix.Identity;
+            m2.Translate(-(vr.X + zr.X * k), -(vr.Y + zr.Y * k));
+            m2.Scale(sc, sc);
+            m2.Translate(vr.X, vr.Y);
+            player.RenderTransform = new MatrixTransform(m2);
+            player.Clip = new RectangleGeometry(new Rect(vr.X + zr.X * k, vr.Y + zr.Y * k, zr.Width * k, zr.Height * k));
+        }
+
+        // ---------- Reproducción por trozos ----------
+
+        /// <summary>Ir al segundo t de la línea de tiempo (en un hueco se ve negro).</summary>
+        void Seek(double t)
+        {
+            t = Math.Max(0, Math.Min(cut.Total, t));
+            marks.Current = t;
+            int i = cut.SegmentAt(t);
+            if (i >= 0)
+            {
+                var sg = cut.Segments[i];
+                curSeg = i;
+                player.Position = TimeSpan.FromSeconds(sg.SrcStart + (t - sg.Position));
+                player.Opacity = 1;
+                if (playing) player.Play();
+            }
+            else
+            {
+                curSeg = -1;
+                nextSeg = cut.Segments.FindIndex(x => x.Position >= t);
+                player.Opacity = 0;
+                if (nextSeg >= 0) player.Position = TimeSpan.FromSeconds(cut.Segments[nextSeg].SrcStart);
+                player.Pause();
+                gapT0 = t; gapClock.Restart();
+            }
+            Refresh();
+        }
+
+        /// <summary>Terminó un trozo: sigue el siguiente (o un hueco negro, o el final).</summary>
+        void Advance()
+        {
+            var cur = curSeg >= 0 && curSeg < cut.Segments.Count ? cut.Segments[curSeg] : null;
+            double end = cur?.End ?? marks.Current;
+            int j = cut.Segments.FindIndex(x => x.Position >= end - 0.001 && (cur == null || x.Id != cur.Id));
+            if (j < 0) { player.Pause(); playing = false; marks.Current = cut.Total; UpdatePlayIcon(); Refresh(); return; }
+            var nx = cut.Segments[j];
+            if (nx.Position > end + 0.02)
+            {
+                curSeg = -1; nextSeg = j;
+                player.Pause(); player.Opacity = 0;
+                player.Position = TimeSpan.FromSeconds(nx.SrcStart);
+                gapT0 = end; gapClock.Restart();
+            }
+            else
+            {
+                curSeg = j;
+                player.Position = TimeSpan.FromSeconds(nx.SrcStart);
+                player.Opacity = 1;
+                player.Play();
+            }
+        }
+
+        void PlayTick()
+        {
+            if (!playing) return;
+            if (curSeg >= 0 && curSeg < cut.Segments.Count)
+            {
+                var sg = cut.Segments[curSeg];
+                double src = player.Position.TotalSeconds;
+                marks.Current = Math.Min(sg.End, sg.Position + Math.Max(0, src - sg.SrcStart));
+                if (src >= sg.SrcEnd - 0.03) Advance();
+            }
+            else
+            {
+                marks.Current = gapT0 + gapClock.Elapsed.TotalSeconds;
+                if (nextSeg >= 0 && nextSeg < cut.Segments.Count && marks.Current >= cut.Segments[nextSeg].Position)
+                {
+                    curSeg = nextSeg; nextSeg = -1;
+                    player.Opacity = 1;
+                    player.Play();
+                }
+                else if (nextSeg < 0 && marks.Current >= cut.Total) { playing = false; marks.Current = cut.Total; UpdatePlayIcon(); }
+            }
+            timeline.Follow();
+            Refresh();
+        }
 
         void TogglePlay()
         {
-            if (playing) { player.Pause(); playing = false; }
+            if (playing) { player.Pause(); playing = false; gapClock.Stop(); }
             else
             {
-                if (player.Position.TotalSeconds >= endS.Value - 0.05 || player.Position.TotalSeconds < startS.Value) player.Position = TimeSpan.FromSeconds(startS.Value);
-                player.Play(); playing = true;
+                if (marks.Current >= cut.Total - 0.05) Seek(0);
+                playing = true;
+                if (curSeg >= 0) player.Play(); else { gapT0 = marks.Current; gapClock.Restart(); }
             }
             UpdatePlayIcon();
         }
@@ -165,15 +356,14 @@ namespace CapturaDeL
         void UpdatePlayIcon()
         {
             playBtn.Content = Icons.Make(playing ? "pause" : "play", 18);
-            if (marksPlayBtn != null) marksPlayBtn.Content = Icons.Make(playing ? "pause" : "play", 16);
             marks.Playing = playing;
         }
 
-        static string Fmt(double s) => $"{(int)(s / 60):00}:{s % 60:00.0}";
+        static string Fmt(double s) => $"{(int)(s / 60)}:{(s % 60).ToString("00.0", CultureInfo.InvariantCulture)}";
         void UpdateTimes()
         {
-            if (times == null || startS == null || endS == null) return;
-            times.Text = $"{Fmt(player.Position.TotalSeconds)}  ·  recorte {Fmt(startS.Value)} – {Fmt(endS.Value)}";
+            if (times == null) return;
+            times.Text = $"{Fmt(marks.Current)} / {Fmt(cut.Total)}";
         }
 
         // ---------- Anotar ----------
@@ -182,37 +372,23 @@ namespace CapturaDeL
         {
             marks.Editing = !marks.Editing;
             marksBar.Visibility = marks.Editing ? Visibility.Visible : Visibility.Collapsed;
-            annotateBtn.Background = marks.Editing ? Theme.AccentSoft : null;
-            if (!marks.Editing) annotateBtn.ClearValue(BackgroundProperty);
-            if (marks.Editing) { if (playing) TogglePlay(); marksLayer.Focus(); }
-            marksLayer.InvalidateVisual();
-        }
-
-        void Seek(double t)
-        {
-            player.Position = TimeSpan.FromSeconds(t);
-            marks.Current = t;
-            syncing = true; position.Value = t; syncing = false;
-            marksLayer.InvalidateVisual(); timeline?.InvalidateVisual();
-            UpdateTimes();
+            if (marks.Editing) { cut.Tool = TimelineTool.None; if (playing) TogglePlay(); marksLayer.Focus(); }
+            else marks.Kind = null;
+            SyncTools();
+            Refresh();
         }
 
         StackPanel BuildMarksBar()
         {
-            var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var sp = new StackPanel();
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            // Reproducir o pausar sin salir de «Anotar»: se anota en tiempo real.
-            marksPlayBtn = UI.IconBtn("play", "Reproducir / pausa (Espacio)", TogglePlay, 16);
-            marksPlayBtn.Margin = new Thickness(0, 0, 6, 0);
-            row.Children.Add(marksPlayBtn);
-            row.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(2, 4, 8, 4) });
             var kinds = new List<(VideoMarkKind k, string icon)> { (VideoMarkKind.Arrow, "arrow"), (VideoMarkKind.Rect, "rect"), (VideoMarkKind.Text, "text"), (VideoMarkKind.Zoom, "magnifier") };
-            var kindBtns = new List<Button>();
             foreach (var (k, icon) in kinds)
             {
                 var b = new Button { Width = 32, Height = 28, Margin = new Thickness(0, 0, 4, 0), Cursor = Cursors.Hand, Style = Theme.Style("IconBtn"), Content = Icons.Make(icon, 15), Tag = k };
-                b.Click += (s, e) => { marks.Kind = k; foreach (var kb in kindBtns) kb.Background = (VideoMarkKind)kb.Tag == marks.Kind ? Theme.AccentSoft : Brushes.Transparent; };
-                b.Background = k == marks.Kind ? Theme.AccentSoft : Brushes.Transparent;
+                // Otro clic en la misma herramienta la apaga (Esc también).
+                b.Click += (s, e) => { marks.Kind = marks.Kind == k ? (VideoMarkKind?)null : k; SyncTools(); Refresh(); };
+                b.Background = Brushes.Transparent;
                 kindBtns.Add(b);
                 row.Children.Add(b);
             }
@@ -275,8 +451,6 @@ namespace CapturaDeL
             fadeLabel.VerticalAlignment = VerticalAlignment.Center;
             animRow.Children.Add(fadeLabel);
             sp.Children.Add(animRow);
-            timeline = new VideoMarksTimeline(marks, Seek);
-            sp.Children.Add(timeline);
             return sp;
         }
 
@@ -306,7 +480,12 @@ namespace CapturaDeL
             double t = existing?.From ?? marks.Current;
             var tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Captura de L", "fotograma-" + Guid.NewGuid().ToString("N") + ".png");
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(tmp));
-            var r = await FFmpeg.RunAsync($"-hide_banner -y -ss {t.ToString("0.###", CultureInfo.InvariantCulture)} -i \"{path}\" -frames:v 1 \"{tmp}\"");
+            // El fotograma del video original que se ve en ese segundo (en un hueco, el del trozo siguiente).
+            int si = cut.SegmentAt(t);
+            if (si < 0) si = cut.Segments.FindIndex(x => x.Position >= t);
+            if (si < 0) si = cut.Segments.Count - 1;
+            double src = si >= 0 ? cut.Segments[si].SrcStart + Math.Max(0, Math.Min(cut.Segments[si].Length - 0.01, t - cut.Segments[si].Position)) : t;
+            var r = await FFmpeg.RunAsync($"-hide_banner -y -ss {src.ToString("0.###", CultureInfo.InvariantCulture)} -i \"{path}\" -frames:v 1 \"{tmp}\"");
             if (r.code != 0 || !File.Exists(tmp)) { HUD.Toast("No se pudo tomar el fotograma", "close"); return; }
             var frame = Imaging.Load(tmp);
             try { File.Delete(tmp); } catch { }
@@ -344,20 +523,31 @@ namespace CapturaDeL
 
         async void Export(string fmt, bool copy)
         {
-            double a = startS.Value, b = endS.Value;
+            if (playing) TogglePlay();
+            double total = cut.Total;
             string ci(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
             string name = FileNames.Next(fmt == "gif" ? "GIF de L" : "Grabación de L");
             string dir = copy ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Captura de L") : Settings.Current.SaveFolder;
             Directory.CreateDirectory(dir);
             string outPath = FileNames.Unique(dir, name, "." + fmt);
+            string tmpDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Captura de L");
+            Directory.CreateDirectory(tmpDir);
             HUD.Toast("Exportando…", "video", null, 1.4);
-            string result;
+            string result = null;
+            // Con cortes: primero un MP4 con los trozos en su lugar (los huecos en negro).
+            string src = path;
+            string cutFile = null;
+            if (!cut.IsOriginal)
+            {
+                cutFile = (marks.Marks.Count == 0 && fmt == "mp4") ? outPath : System.IO.Path.Combine(tmpDir, "cortes-" + Guid.NewGuid().ToString("N") + ".mp4");
+                src = await cut.Build(path, cutFile, marks.VideoSize, mute);
+                if (src == null) { HUD.Toast("No se pudo exportar", "close"); return; }
+            }
             if (marks.Marks.Count > 0)
             {
-                // Con anotaciones: primero un MP4 con ellas; el GIF sale de ese MP4.
-                string mp4 = fmt == "gif" ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Captura de L", "marcas-" + Guid.NewGuid().ToString("N") + ".mp4") : outPath;
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(mp4));
-                result = await marks.Export(path, mp4, a, b, mute);
+                // Con anotaciones: un MP4 con ellas; el GIF sale de ese MP4.
+                string mp4 = fmt == "gif" ? System.IO.Path.Combine(tmpDir, "marcas-" + Guid.NewGuid().ToString("N") + ".mp4") : outPath;
+                result = await marks.Export(src, mp4, 0, total, mute);
                 if (result != null && fmt == "gif")
                 {
                     result = await System.Threading.Tasks.Task.Run(() => FFmpeg.Gif(mp4, outPath, Math.Max(5, Settings.Current.GifFps), Math.Max(200, Settings.Current.GifMaxWidth)));
@@ -365,13 +555,16 @@ namespace CapturaDeL
                 }
             }
             else if (fmt == "gif")
-                result = await System.Threading.Tasks.Task.Run(() => FFmpeg.Gif(path, outPath, Math.Max(5, Settings.Current.GifFps), Math.Max(200, Settings.Current.GifMaxWidth), a, b));
+                result = await System.Threading.Tasks.Task.Run(() => FFmpeg.Gif(src, outPath, Math.Max(5, Settings.Current.GifFps), Math.Max(200, Settings.Current.GifMaxWidth)));
+            else if (cutFile == outPath)
+                result = src;
             else
             {
                 string audio = mute ? "-an" : "-c:a aac -b:a 160k";
-                var r = await FFmpeg.RunAsync($"-hide_banner -y -ss {ci(a)} -to {ci(b)} -i \"{path}\" {FFmpeg.EncoderArgs()} {audio} \"{outPath}\"");
+                var r = await FFmpeg.RunAsync($"-hide_banner -y -i \"{src}\" -t {ci(total)} {FFmpeg.EncoderArgs()} {audio} \"{outPath}\"");
                 result = r.code == 0 && File.Exists(outPath) ? outPath : null;
             }
+            if (cutFile != null && cutFile != outPath) { try { File.Delete(cutFile); } catch { } }
             if (result == null) { HUD.Toast("No se pudo exportar", "close"); return; }
             if (copy)
             {

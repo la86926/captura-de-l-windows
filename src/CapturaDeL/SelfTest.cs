@@ -637,6 +637,23 @@ namespace CapturaDeL
                     var res = vm.Export(src, outv, 0, 2, true).GetAwaiter().GetResult();
                     Check(res != null && new FileInfo(outv).Length > 1000, "video con anotaciones");
                     Imaging.Save(vm.Frame(vm.Marks[0], 640, 360), Path.Combine(shots, "10-marca-video.png"));
+                    // Cortar el video: trozos, imán, deshacer y un hueco negro (con audio).
+                    string srcA = Path.Combine(dir, "prueba-audio.mp4"), cutOut = Path.Combine(dir, "prueba-cortes.mp4");
+                    FFmpeg.RunAsync($"-hide_banner -y -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440:duration=2 -t 2 -pix_fmt yuv420p -c:a aac -shortest \"{srcA}\"").GetAwaiter().GetResult();
+                    var cm = new VideoCutModel();
+                    cm.Reset(2);
+                    Check(cm.Cut(1.0) && cm.Segments.Count == 2, "cortar el video en dos");
+                    bool mag = Settings.Current.VideoMagnet;
+                    Settings.Current.VideoMagnet = true;
+                    cm.Selected = cm.Segments[0].Id;
+                    cm.DeleteSelected();
+                    Check(cm.Segments.Count == 1 && Math.Abs(cm.Total - 1.0) < 0.01 && cm.Segments[0].Position == 0, "con imán, al borrar un trozo se pegan");
+                    Check(cm.Undo() && cm.Segments.Count == 2, "deshacer el corte");
+                    Settings.Current.VideoMagnet = mag;
+                    cm.Segments[1].Position = 1.5;
+                    var cres = cm.Build(srcA, cutOut, new Size(640, 360), false).GetAwaiter().GetResult();
+                    double cd = cres == null ? 0 : FFmpeg.Duration(cutOut);
+                    Check(cres != null && Math.Abs(cd - 2.5) < 0.35, $"video con cortes y un hueco ({cd:0.00} s)");
                     marksInfo = "video con anotaciones";
                 }
                 return "cuentagotas, recorte de imagen, tipo de letra, alinear, PDF y " + marksInfo;
@@ -891,6 +908,16 @@ namespace CapturaDeL
                 App.Pump(1500);
                 var w = Application.Current.Windows.OfType<VideoEditorWindow>().First();
                 Shot(w, "35-editor-video");
+                var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                var cm = (VideoCutModel)typeof(VideoEditorWindow).GetField("cut", bf).GetValue(w);
+                Check(cm.Segments.Count == 1, "el video empieza en un solo trozo");
+                cm.Cut(cm.Total / 2);
+                typeof(VideoEditorWindow).GetMethod("ToggleTool", bf).Invoke(w, new object[] { TimelineTool.Cut });
+                App.Pump(600);
+                Shot(w, "35b-editor-video-cortes");
+                typeof(VideoEditorWindow).GetMethod("Escape", bf).Invoke(w, null);
+                App.Pump(200);
+                Check(cm.Segments.Count == 2 && cm.Tool == TimelineTool.None && w.IsVisible, "Esc apaga la herramienta y no cierra el editor");
                 w.Close();
                 return "ok";
             });

@@ -41,7 +41,10 @@ namespace CapturaDeL
         public readonly List<VideoMark> Marks = new List<VideoMark>();
         public Guid? Selected;
         public bool Editing;
-        public VideoMarkKind Kind = VideoMarkKind.Arrow;
+        /// <summary>Herramienta elegida (null = ninguna: solo elegir y mover; así no se crea nada sin querer).</summary>
+        public VideoMarkKind? Kind;
+        /// <summary>Zoom que se está viendo de verdad en el video (su marco no se dibuja).</summary>
+        public Guid? ZoomPreviewing;
         public Color Color = Theme.Hex(0xFF2D2D);
         public double Current, Duration = 1;
         public bool Playing;
@@ -188,9 +191,21 @@ namespace CapturaDeL
             for (int i = Marks.Count - 1; i >= 0; i--)
             {
                 var m = Marks[i];
-                if (!Visible(m)) continue;
-                var b = Box(m); b.Inflate(8, 8);
-                if (b.Contains(p)) return m;
+                if (!Visible(m) || m.Id == ZoomPreviewing) continue;
+                var box = Box(m);
+                var b = box; b.Inflate(8, 8);
+                if (!b.Contains(p)) continue;
+                // El zoom suele tapar casi todo: se toma por su borde (o entero si ya está elegido), así se dibuja encima.
+                if (m.Kind == VideoMarkKind.Zoom && m.Id != Selected)
+                {
+                    double band = Math.Max(LineWidth * 4, 20);
+                    if (box.Width > band * 2 && box.Height > band * 2)
+                    {
+                        var inner = box; inner.Inflate(-band, -band);
+                        if (inner.Contains(p)) continue;
+                    }
+                }
+                return m;
             }
             return null;
         }
@@ -217,7 +232,7 @@ namespace CapturaDeL
         /// <summary>Dibuja la marca como se ve en el instante t (con su entrada y salida).</summary>
         public void DrawAnimated(DrawingContext dc, VideoMark m, double t)
         {
-            if (m.Kind == VideoMarkKind.Zoom) { Draw(dc, m); return; }
+            if (m.Kind == VideoMarkKind.Zoom) { if (m.Id != ZoomPreviewing) Draw(dc, m); return; }
             var (alpha, lift) = Appearance(m, t);
             if (alpha <= 0.001) return;
             dc.PushOpacity(alpha);
@@ -384,7 +399,10 @@ namespace CapturaDeL
             }
             else
             {
-                var mark = new VideoMark { Kind = model.Kind, Start = p, End = p, Color = model.Color, From = model.Current, To = Math.Min(model.Duration, model.Current + 3), Anim = model.Anim, Fade = model.FadeSeconds };
+                model.Selected = null;
+                // Sin herramienta elegida, un clic en vacío solo quita la selección.
+                if (model.Kind == null) { dragStart = null; model.Notify(); e.Handled = true; return; }
+                var mark = new VideoMark { Kind = model.Kind.Value, Start = p, End = p, Color = model.Color, From = model.Current, To = Math.Min(model.Duration, model.Current + 3), Anim = model.Anim, Fade = model.FadeSeconds };
                 if (model.Kind == VideoMarkKind.Text) { model.Add(mark); EditText?.Invoke(); }
                 else { model.Marks.Add(mark); model.Selected = mark.Id; creating = mark; }
             }
@@ -420,103 +438,5 @@ namespace CapturaDeL
             model.Notify();
         }
 
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            if (e.Key == Key.Delete || e.Key == Key.Back) { model.DeleteSelected(); e.Handled = true; }
-            else if (e.Key == Key.Space) { model.TogglePlay(); e.Handled = true; }   // reproducir o pausar (anotar en tiempo real)
-        }
-    }
-
-    /// <summary>Línea de tiempo de las marcas: se mueven arrastrándolas y se alargan o acortan por sus puntas.</summary>
-    public class VideoMarksTimeline : FrameworkElement
-    {
-        readonly VideoMarksModel model;
-        readonly Action<double> seek;
-        VideoMark drag;
-        int part;                 // 0 = toda, 1 = inicio, 2 = fin
-        double downX, from0, to0;
-        bool seeking;
-
-        public VideoMarksTimeline(VideoMarksModel m, Action<double> seek)
-        {
-            model = m; this.seek = seek;
-        }
-
-        const double Lane = 18;
-        double X(double t) => t / Math.Max(0.01, model.Duration) * ActualWidth;
-        int LaneOf(int i) => i % 4;
-
-        protected override Size MeasureOverride(Size s) => new Size(0, Math.Max(28, Math.Min(model.Marks.Count, 4) * Lane + 14));
-
-        protected override void OnRender(DrawingContext dc)
-        {
-            dc.DrawRoundedRectangle(Theme.Brush(0x000000, 12), null, new Rect(0, 0, ActualWidth, ActualHeight), 6, 6);
-            for (int i = 0; i < model.Marks.Count; i++)
-            {
-                var m = model.Marks[i];
-                double x0 = X(m.From), x1 = Math.Max(x0 + 6, X(m.To));
-                bool sel = model.Selected == m.Id;
-                var c = m.Color;
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(sel ? 242 : 153), c.R, c.G, c.B)), sel ? new Pen(Theme.Brush(0x000000, 120), 1) : null,
-                    new Rect(x0, 7 + LaneOf(i) * Lane, x1 - x0, 14), 4, 4);
-            }
-            double px = X(model.Current);
-            dc.DrawRectangle(Theme.Accent, null, new Rect(px - 1, 0, 2, ActualHeight));
-        }
-
-        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
-        {
-            var p = e.GetPosition(this);
-            drag = null; seeking = false;
-            for (int i = model.Marks.Count - 1; i >= 0; i--)
-            {
-                var m = model.Marks[i];
-                double x0 = X(m.From), x1 = Math.Max(x0 + 6, X(m.To)), y = 7 + LaneOf(i) * Lane;
-                if (p.Y >= y - 2 && p.Y <= y + 16 && p.X >= x0 - 3 && p.X <= x1 + 3)
-                {
-                    drag = m; model.Selected = m.Id;
-                    part = p.X < x0 + 7 ? 1 : p.X > x1 - 7 ? 2 : 0;
-                    downX = p.X; from0 = m.From; to0 = m.To;
-                    break;
-                }
-            }
-            if (drag == null) { seeking = true; seek(Math.Max(0, Math.Min(model.Duration, p.X / Math.Max(1, ActualWidth) * model.Duration))); }
-            CaptureMouse();
-            model.Notify();
-            e.Handled = true;
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            var p = e.GetPosition(this);
-            if (e.LeftButton != MouseButtonState.Pressed)
-            {
-                // En los bordes de una barra, el cursor de recorte de tiempo «[ ]»; en el medio, la mano.
-                Cursor = Cursors.Arrow;
-                for (int i = model.Marks.Count - 1; i >= 0; i--)
-                {
-                    var m = model.Marks[i];
-                    double x0 = X(m.From), x1 = Math.Max(x0 + 6, X(m.To)), y = 7 + LaneOf(i) * Lane;
-                    if (p.Y < y - 2 || p.Y > y + 16 || p.X < x0 - 3 || p.X > x1 + 3) continue;
-                    Cursor = p.X < x0 + 7 ? MarkCursors.Trim(true) : p.X > x1 - 7 ? MarkCursors.Trim(false) : Cursors.Hand;
-                    break;
-                }
-                return;
-            }
-            if (seeking) { seek(Math.Max(0, Math.Min(model.Duration, p.X / Math.Max(1, ActualWidth) * model.Duration))); return; }
-            if (drag == null) return;
-            double dt = (p.X - downX) / Math.Max(1, ActualWidth) * model.Duration;
-            if (part == 1) drag.From = Math.Max(0, Math.Min(to0 - 0.2, from0 + dt));
-            else if (part == 2) drag.To = Math.Min(model.Duration, Math.Max(from0 + 0.2, to0 + dt));
-            else { double len = to0 - from0; double f = Math.Max(0, Math.Min(model.Duration - len, from0 + dt)); drag.From = f; drag.To = f + len; }
-            seek(part == 2 ? drag.To : drag.From);
-            model.Notify();
-        }
-
-        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
-        {
-            drag = null; seeking = false;
-            ReleaseMouseCapture();
-        }
     }
 }
