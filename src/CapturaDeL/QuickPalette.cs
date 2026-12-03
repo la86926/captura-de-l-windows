@@ -241,7 +241,19 @@ namespace CapturaDeL
             {
                 // Imagen: recortarla y fijarla como fondo (así no se mueve al dibujar encima).
                 body.Children.Add(Space(10));
-                body.Children.Add(ToggleRow(false, "crop", "Recortar imagen", () => { CloseCurrent(); m.BeginImageCrop(a.Id); }));
+                var cropRow = ToggleRow(false, "crop", "Recortar imagen", () => { CloseCurrent(); m.BeginImageCrop(a.Id); });
+                if (m.CropHintId == a.Id)
+                {
+                    // Recién agregada: «Recortar imagen» late suave para que se note.
+                    var glow = new Border { CornerRadius = new CornerRadius(9), Background = Theme.Accent, Opacity = 0.08, IsHitTestVisible = false };
+                    var holder = new Grid();
+                    holder.Children.Add(cropRow);
+                    holder.Children.Add(glow);
+                    glow.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.06, 0.26, TimeSpan.FromMilliseconds(850))
+                    { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = new System.Windows.Media.Animation.SineEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut } });
+                    body.Children.Add(holder);
+                }
+                else body.Children.Add(cropRow);
                 body.Children.Add(ToggleRow(a.Locked, "lock", "Fijar como fondo", () => { m.ToggleLock(a.Id); Rebuild(); }));
             }
             // Todo elemento se puede guardar en Favoritos, tal cual está (color, forma, ángulo…).

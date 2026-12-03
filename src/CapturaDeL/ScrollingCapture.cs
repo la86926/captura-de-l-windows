@@ -32,7 +32,10 @@ namespace CapturaDeL
         int wheelCarry;
 
         /// <summary>Velocidad del desplazamiento automático (unidades de rueda por segundo): lento, para poder parar cuando quieras.</summary>
-        int AutoWheelPerSecond => autoSave ? 520 : 180;
+        /// (Igual de lento en los dos modos: así nunca pierde el hilo al unir.)
+        const int AutoWheelPerSecond = 180;
+        /// <summary>Fotogramas seguidos sin cambio mientras el automático baja de verdad (puntero dentro): al llegar a 8, terminó la página.</summary>
+        int stillWhileAuto;
 
         /// <summary>Captura larga automática: baja sola hasta el final y se guarda (PNG y PDF) sin preguntar.</summary>
         bool autoSave, pendingAutoSave;
@@ -41,6 +44,13 @@ namespace CapturaDeL
         {
             if (Active) return;
             pendingAutoSave = autoSave;
+            if (autoSave)
+            {
+                // Captura larga automática: toda la pantalla donde está el puntero, sin elegir nada.
+                var mon = ScreenCapture.MonitorAt(Native.CursorPhysical());
+                if (mon != null) Begin(mon, mon.Bounds);
+                return;
+            }
             SelectionOverlay.Present(SelectionMode.Scroll, r =>
             {
                 if (r.Cancelled || r.Rect.Width < 40 || r.Rect.Height < 40) return;
@@ -55,6 +65,7 @@ namespace CapturaDeL
 
         void Begin(ScreenInfo s, SD.Rectangle r)
         {
+            stillWhileAuto = 0;
             screen = s; rect = r;
             stitcher = new Stitcher();
             Active = true;
@@ -211,8 +222,11 @@ namespace CapturaDeL
                         pxLabel.Text = $"{h} px";
                         pxLabel.Foreground = misses >= 3 ? Theme.Brush(0xFF3B30) : Theme.TextSoft;
                     }
-                    // Llegó al final de la página (el automático ya no mueve nada): termina sola.
-                    if (auto && PointerInside && still >= 8) Finish();
+                    // Llegó al final de la página: el automático baja (puntero dentro) pero ya nada se mueve.
+                    // Solo cuenta lo que pasa mientras baja de verdad (antes de entrar al área no termina nada).
+                    if (auto && PointerInside) stillWhileAuto = still > 0 ? stillWhileAuto + 1 : 0;
+                    else stillWhileAuto = 0;
+                    if (stillWhileAuto >= 8) Finish();
                 });
             });
         }
@@ -220,6 +234,7 @@ namespace CapturaDeL
         void SetAuto(int dir)
         {
             if (auto && autoDir == dir) auto = false; else { auto = true; autoDir = dir; }
+            stillWhileAuto = 0;
             wheelCarry = 0;
             if (downBtn != null) downBtn.Background = auto && autoDir > 0 ? Theme.AccentSoft : null;
             if (upBtn != null) upBtn.Background = auto && autoDir < 0 ? Theme.AccentSoft : null;

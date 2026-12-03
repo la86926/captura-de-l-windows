@@ -14,7 +14,7 @@ namespace CapturaDeL
 {
     // ---------- Anotaciones en el video (flechas, rectángulos y textos que aparecen entre dos segundos) ----------
 
-    public enum VideoMarkKind { Arrow, Rect, Text }
+    public enum VideoMarkKind { Arrow, Rect, Text, Zoom }
 
     public class VideoMark
     {
@@ -24,6 +24,8 @@ namespace CapturaDeL
         public string Text = "Texto";
         public Color Color;
         public double From, To;           // segundos
+        public double Size = 1;           // texto: tamaño (1 = el normal)
+        public VideoMark Copy() => (VideoMark)MemberwiseClone();
     }
 
     public class VideoMarksModel
@@ -34,6 +36,8 @@ namespace CapturaDeL
         public VideoMarkKind Kind = VideoMarkKind.Arrow;
         public Color Color = Theme.Hex(0xFF2D2D);
         public double Current, Duration = 1;
+        public bool Playing;
+        public Action TogglePlay = () => { };
         public Size VideoSize = new Size(1920, 1080);
         public event Action Changed;
 
@@ -68,10 +72,66 @@ namespace CapturaDeL
             if (m.Kind == VideoMarkKind.Text)
             {
                 a.Text = string.IsNullOrEmpty(m.Text) ? " " : m.Text;
-                a.FontSize = FontSize;
+                a.FontSize = FontSize * Math.Max(0.2, m.Size);
                 a.TextStyle = TextStyle.Box;
             }
             return a;
+        }
+
+        static Rect RectOf(VideoMark m) => new Rect(m.Start, m.End);
+
+        /// <summary>Zoom: el rectángulo con la proporción del video (lo que se verá en toda la pantalla).</summary>
+        public Rect ZoomRect(VideoMark m)
+        {
+            var r = RectOf(m);
+            double ar = VideoSize.Width / Math.Max(1, VideoSize.Height);
+            double w = Math.Max(r.Width, r.Height * ar), h = w / ar;
+            w = Math.Min(w, VideoSize.Width); h = Math.Min(h, VideoSize.Height);
+            double x = r.X + r.Width / 2 - w / 2, y = r.Y + r.Height / 2 - h / 2;
+            x = Math.Min(Math.Max(0, x), VideoSize.Width - w); y = Math.Min(Math.Max(0, y), VideoSize.Height - h);
+            return new Rect(x, y, Math.Max(16, w), Math.Max(16, h));
+        }
+
+        /// <summary>Tiradores de la marca elegida (para agrandarla o achicarla por sus extremos).</summary>
+        public List<Point> Handles(VideoMark m)
+        {
+            switch (m.Kind)
+            {
+                case VideoMarkKind.Arrow: return new List<Point> { m.Start, m.End };
+                case VideoMarkKind.Text: { var b = Box(m); return new List<Point> { b.BottomRight }; }
+                default:
+                    {
+                        var r = m.Kind == VideoMarkKind.Zoom ? ZoomRect(m) : RectOf(m);
+                        return new List<Point> { r.TopLeft, r.TopRight, r.BottomRight, r.BottomLeft };
+                    }
+            }
+        }
+
+        /// <summary>Jala el tirador i (de la marca como estaba al empezar) hasta p.</summary>
+        public void DragHandle(VideoMark m, VideoMark orig, int i, Point p)
+        {
+            switch (orig.Kind)
+            {
+                case VideoMarkKind.Arrow:
+                    if (i == 0) m.Start = p; else m.End = p;
+                    break;
+                case VideoMarkKind.Text:
+                    {
+                        // La esquina agranda o achica la letra.
+                        var b = Box(orig);
+                        double f = Math.Max(0.2, Math.Min(8, (p.X - orig.Start.X) / Math.Max(1, b.Width)));
+                        m.Size = Math.Max(0.25, Math.Min(6, orig.Size * f));
+                        break;
+                    }
+                default:
+                    {
+                        var r = orig.Kind == VideoMarkKind.Zoom ? ZoomRect(orig) : RectOf(orig);
+                        var opposite = new[] { r.BottomRight, r.BottomLeft, r.TopLeft, r.TopRight }[i];
+                        m.Start = opposite; m.End = p;
+                        break;
+                    }
+            }
+            Notify();
         }
 
         /// <summary>Caja que ocupa (para tocarla).</summary>
@@ -79,6 +139,7 @@ namespace CapturaDeL
         {
             var a = AnnotationOf(m);
             if (m.Kind == VideoMarkKind.Text) return new Rect(m.Start, EditorRender.TextSize(a));
+            if (m.Kind == VideoMarkKind.Zoom) return ZoomRect(m);
             var r = a.Rect; r.Inflate(LineWidth * 3, LineWidth * 3);
             return r;
         }
@@ -95,7 +156,17 @@ namespace CapturaDeL
             return null;
         }
 
-        public void Draw(DrawingContext dc, VideoMark m) => EditorRender.Draw(dc, AnnotationOf(m), null);
+        public void Draw(DrawingContext dc, VideoMark m)
+        {
+            if (m.Kind != VideoMarkKind.Zoom) { EditorRender.Draw(dc, AnnotationOf(m), null); return; }
+            // En el editor solo se ve el marco de lo que se ampliará (en el video exportado se acerca de verdad).
+            var r = ZoomRect(m);
+            dc.DrawRectangle(null, new Pen(Brushes.White, LineWidth * 0.8) { DashStyle = new DashStyle(new double[] { 3, 2 }, 0) }, r);
+            var ft = new FormattedText($" Zoom ×{(VideoSize.Width / Math.Max(1, r.Width)).ToString("0.0", CultureInfo.InvariantCulture)} ", CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), FontSize * 0.5, Brushes.White, 1.0);
+            dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)), null, new Rect(r.X + LineWidth, r.Y + LineWidth, ft.Width, ft.Height));
+            dc.DrawText(ft, new Point(r.X + LineWidth, r.Y + LineWidth));
+        }
 
         /// <summary>Imagen transparente del tamaño del video con una marca (para ponerla encima al exportar).</summary>
         public BitmapSource Frame(VideoMark m, int w, int h)
@@ -126,8 +197,20 @@ namespace CapturaDeL
             var inputs = new StringBuilder();
             var filter = new StringBuilder();
             string last = "0:v";
-            int k = 0;
-            foreach (var m in Marks)
+            int k = 0, zc = 0;
+            // Zoom primero (las flechas y textos quedan encima, sin agrandarse).
+            foreach (var z in Marks.Where(q => q.Kind == VideoMarkKind.Zoom).OrderBy(q => q.From))
+            {
+                double f = Math.Max(0, z.From - a), t = Math.Min(b - a, z.To - a);
+                if (t <= f) continue;
+                var r = ZoomRect(z);
+                int zw = Math.Max(2, (int)Math.Round(r.Width) / 2 * 2), zh = Math.Max(2, (int)Math.Round(r.Height) / 2 * 2);
+                int zx = Math.Max(0, Math.Min(w - zw, (int)Math.Round(r.X))), zy = Math.Max(0, Math.Min(h - zh, (int)Math.Round(r.Y)));
+                zc++;
+                filter.Append($"[{last}]split[za{zc}][zb{zc}];[zb{zc}]crop={zw}:{zh}:{zx}:{zy},scale={w}:{h},setsar=1[zc{zc}];[za{zc}][zc{zc}]overlay=0:0:enable='between(t,{ci(f)},{ci(t)})'[z{zc}];");
+                last = $"z{zc}";
+            }
+            foreach (var m in Marks.Where(q => q.Kind != VideoMarkKind.Zoom))
             {
                 double f = Math.Max(0, m.From - a), t = Math.Min(b - a, m.To - a);
                 if (t <= f) continue;
@@ -141,7 +224,7 @@ namespace CapturaDeL
             }
             string audio = mute ? "-an" : "-c:a aac -b:a 160k";
             string args;
-            if (k == 0)
+            if (k == 0 && zc == 0)
                 args = $"-hide_banner -y -ss {ci(a)} -to {ci(b)} -i \"{input}\" {FFmpeg.EncoderArgs()} {audio} \"{output}\"";
             else
             {
@@ -159,7 +242,8 @@ namespace CapturaDeL
     {
         readonly VideoMarksModel model;
         Point? dragStart;
-        VideoMark moving, creating;
+        VideoMark moving, creating, grabbed, grabbedOrig;
+        int grabbedHandle;
         Point moveS, moveE;
         public event Action EditText;
 
@@ -195,7 +279,12 @@ namespace CapturaDeL
             foreach (var m in model.Marks) if (model.Visible(m)) model.Draw(dc, m);
             var s = model.SelectedMark;
             if (model.Editing && s != null && model.Visible(s))
-                dc.DrawRectangle(null, new Pen(Brushes.White, 1.5 / K) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) }, model.Box(s));
+            {
+                if (s.Kind != VideoMarkKind.Arrow)
+                    dc.DrawRectangle(null, new Pen(Brushes.White, 1.5 / K) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) }, model.Box(s));
+                // Tiradores: se jalan para agrandar o achicar.
+                foreach (var h in model.Handles(s)) dc.DrawEllipse(Brushes.White, new Pen(Theme.Accent, 1.6 / K), h, 5.5 / K, 5.5 / K);
+            }
             dc.Pop(); dc.Pop(); dc.Pop();
         }
 
@@ -204,6 +293,13 @@ namespace CapturaDeL
             Focus();
             var p = ToVideo(e.GetPosition(this));
             dragStart = p;
+            var sel = model.SelectedMark;
+            if (sel != null && model.Visible(sel))
+            {
+                var hs = model.Handles(sel);
+                int hi = hs.FindIndex(h => (h - p).Length <= 9 / K);
+                if (hi >= 0) { grabbed = sel; grabbedOrig = sel.Copy(); grabbedHandle = hi; CaptureMouse(); e.Handled = true; return; }
+            }
             var hit = model.Hit(p);
             if (hit != null)
             {
@@ -226,6 +322,7 @@ namespace CapturaDeL
         {
             if (dragStart == null) return;
             var p = ToVideo(e.GetPosition(this));
+            if (grabbed != null) { model.DragHandle(grabbed, grabbedOrig, grabbedHandle, p); return; }
             if (creating != null) creating.End = p;
             else if (moving != null)
             {
@@ -243,7 +340,7 @@ namespace CapturaDeL
                 double d = model.VideoSize.Width / 10;
                 creating.End = creating.Kind == VideoMarkKind.Arrow ? new Point(creating.Start.X - d, creating.Start.Y + d * 0.6) : new Point(creating.Start.X + d, creating.Start.Y + d * 0.6);
             }
-            creating = null; moving = null; dragStart = null;
+            creating = null; moving = null; dragStart = null; grabbed = null; grabbedOrig = null;
             ReleaseMouseCapture();
             model.Notify();
         }
@@ -251,6 +348,7 @@ namespace CapturaDeL
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.Key == Key.Delete || e.Key == Key.Back) { model.DeleteSelected(); e.Handled = true; }
+            else if (e.Key == Key.Space) { model.TogglePlay(); e.Handled = true; }   // reproducir o pausar (anotar en tiempo real)
         }
     }
 

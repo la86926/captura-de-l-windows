@@ -27,7 +27,7 @@ namespace CapturaDeL
         StackPanel marksBar;
         TextBox markText;
         TextBlock markTimes;
-        Button annotateBtn;
+        Button annotateBtn, marksPlayBtn;
 
         public static void Open(string file)
         {
@@ -100,6 +100,7 @@ namespace CapturaDeL
             actions.Children.Insert(0, right);
             bottom.Children.Add(actions);
             root.Children.Add(bottom);
+            marks.TogglePlay = TogglePlay;
             marksLayer = new VideoMarksLayer(marks);
             marksLayer.EditText += () => Dispatcher.BeginInvoke(new Action(() => { markText?.Focus(); markText?.SelectAll(); }));
             var stage = new Grid();
@@ -153,7 +154,12 @@ namespace CapturaDeL
             UpdatePlayIcon();
         }
 
-        void UpdatePlayIcon() => playBtn.Content = Icons.Make(playing ? "pause" : "play", 18);
+        void UpdatePlayIcon()
+        {
+            playBtn.Content = Icons.Make(playing ? "pause" : "play", 18);
+            if (marksPlayBtn != null) marksPlayBtn.Content = Icons.Make(playing ? "pause" : "play", 16);
+            marks.Playing = playing;
+        }
 
         static string Fmt(double s) => $"{(int)(s / 60):00}:{s % 60:00.0}";
         void UpdateTimes()
@@ -187,7 +193,12 @@ namespace CapturaDeL
         {
             var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var kinds = new List<(VideoMarkKind k, string icon)> { (VideoMarkKind.Arrow, "arrow"), (VideoMarkKind.Rect, "rect"), (VideoMarkKind.Text, "text") };
+            // Reproducir o pausar sin salir de «Anotar»: se anota en tiempo real.
+            marksPlayBtn = UI.IconBtn("play", "Reproducir / pausa (Espacio)", TogglePlay, 16);
+            marksPlayBtn.Margin = new Thickness(0, 0, 6, 0);
+            row.Children.Add(marksPlayBtn);
+            row.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(2, 4, 8, 4) });
+            var kinds = new List<(VideoMarkKind k, string icon)> { (VideoMarkKind.Arrow, "arrow"), (VideoMarkKind.Rect, "rect"), (VideoMarkKind.Text, "text"), (VideoMarkKind.Zoom, "magnifier") };
             var kindBtns = new List<Button>();
             foreach (var (k, icon) in kinds)
             {

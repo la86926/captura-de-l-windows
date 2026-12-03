@@ -302,7 +302,7 @@ namespace CapturaDeL
                 var hover = new Border { CornerRadius = new CornerRadius(7), Child = btn, Background = Brushes.Transparent };
                 btn.MouseEnter += (s, e) => hover.Background = Theme.Brush(0x000000, 14);
                 btn.MouseLeave += (s, e) => hover.Background = Brushes.Transparent;
-                btn.Click += (s, e) => { pop.IsOpen = false; item.Run?.Invoke(); canvas.Focus(); };
+                btn.Click += (s, e) => { pop.IsOpen = false; item.Run?.Invoke(); if (!canvas.IsEditingText) canvas.Focus(); };
                 sp.Children.Add(hover);
             }
             var card = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(5), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = sp };
@@ -859,7 +859,11 @@ namespace CapturaDeL
         void Add(UIElement e) { if (e is FrameworkElement f) f.Margin = new Thickness(6, 0, 0, 0); options.Children.Add(e); }
 
         Button TextSizePicker() => Picker(Face(UI.Text($"{(int)M.FontSizePt} pt", 12, FontWeights.Medium)), EditorModel.TextSizes
-            .Select(s => new PickItem($"{(int)s} pt", null, (int)M.FontSizePt == (int)s, () => M.SetFontSize(s))).ToList(), 110);
+            .Select(s => new PickItem($"{(int)s} pt", null, (int)M.FontSizePt == (int)s, () =>
+            {
+                // Escribiendo: el tamaño va a lo seleccionado (o a todo si no hay selección).
+                if (canvas.IsEditingText) canvas.ApplyEditingSize(s * M.Scale); else M.SetFontSize(s);
+            })).ToList(), 110);
 
         /// <summary>Cuentagotas: el próximo clic en la captura toma su color y lo agrega a «Mis colores».</summary>
         void BeginEyedropper()

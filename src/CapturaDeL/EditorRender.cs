@@ -656,6 +656,7 @@ namespace CapturaDeL
                 if (deco.Count > 0) ft.SetTextDecorations(deco, start, len);
                 if (!string.IsNullOrEmpty(s.Color)) ft.SetForegroundBrush(new SolidColorBrush(Theme.FromHexString(s.Color)), start, len);
                 if (!string.IsNullOrEmpty(s.Font)) ft.SetFontFamily(new FontFamily(s.Font), start, len);
+                if (s.Size.HasValue && s.Size.Value > 1) ft.SetFontSize(s.Size.Value, start, len);
             }
             return ft;
         }

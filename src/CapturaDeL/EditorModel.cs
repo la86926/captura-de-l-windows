@@ -131,6 +131,8 @@ namespace CapturaDeL
         public string Color { get; set; }
         /// <summary>Tipo de letra propio de esta parte (nombre de la familia).</summary>
         public string Font { get; set; }
+        /// <summary>Tamaño propio de esta parte (píxeles de la imagen).</summary>
+        public double? Size { get; set; }
         public TextSpan Clone() => (TextSpan)MemberwiseClone();
     }
 
@@ -758,7 +760,8 @@ namespace CapturaDeL
         {
             var a = Annotations.FirstOrDefault(x => x.Id == id);
             if (a == null || a.Tool != Tool.Image || a.Image == null) return;
-            if (a.Locked) { HUD.Toast("Está fijada como fondo", "lock", "Desbloquéala en Capas para recortarla"); return; }
+            if (a.Locked) a.Locked = false;          // pedirlo a propósito la desbloquea (para poder recortarla)
+            CropHintId = null;
             SelectOnly(id);
             ImageCropId = id;
             Changed?.Invoke(); OptionsChanged?.Invoke();
@@ -922,15 +925,16 @@ namespace CapturaDeL
             var layers = new List<Annotation>(placed);
             // La captura de ahora también pasa a ser una imagen que se mueve (si no era ya un lienzo en blanco).
             if (!IsBlankCanvas(Image))
-                layers.Insert(0, new Annotation { Tool = Tool.Image, Image = Image, Start = new Point(0, 0), End = new Point(baseW, baseH), Name = "Captura", Color = Color });
+                layers.Insert(0, new Annotation { Tool = Tool.Image, Image = Image, Start = new Point(0, 0), End = new Point(baseW, baseH), Name = "Captura", Color = Color, Locked = true });
             Annotations.InsertRange(0, layers);
             Image = blank;
             ImageVersion++; HideCache.Clear(); edgeColor = null;
             CropDraft = FullRect;
             Tool = Tool.Select;
             SelectOnly(placed[placed.Count - 1].Id);
+            AnnounceImage(placed[placed.Count - 1].Id);
             HUD.Toast(imgs.Count == 1 ? "Captura unida" : imgs.Count + " capturas unidas", horizontal ? "splitH" : "splitV",
-                "Se mueven con Mover (V); con las demás herramientas quedan de fondo. Doble clic: recortar", 4);
+                "Al elegir otra herramienta quedan fijas como fondo (se desbloquean en Capas)", 4);
             Changed?.Invoke();
             OptionsChanged?.Invoke();
         }
@@ -1035,6 +1039,8 @@ namespace CapturaDeL
             {
                 if (value != Tool.Select && value != tool) SelectedId = null;
                 if (value != tool) ImageCropId = null;
+                // Al elegir una herramienta de dibujo, las imágenes quedan fijas como fondo (también al volver a Mover).
+                if (value != tool && !(value is Tool.Select or Tool.Image or Tool.Eyedropper)) LockImagesAsBackground();
                 tool = value == Tool.FilledRect ? Tool.Rect : value;
                 if (FavoriteTemplate != null && FavoriteTemplate.Tool != tool && !(FavoriteTemplate.Tool == Tool.FilledRect && tool == Tool.Rect)) FavoriteTemplate = null;
                 if (tool != Tool.Select && tool != Tool.Image && tool != Tool.Eyedropper) LastDrawTool = tool;
@@ -1076,6 +1082,23 @@ namespace CapturaDeL
         public Guid? ImageCropId;
         /// <summary>Tipo de letra de los textos nuevos (null = el del estilo).</summary>
         public string TextFontName;
+        /// <summary>Imagen recién agregada: su paleta muestra «Recortar imagen» resaltado (late suave).</summary>
+        public Guid? CropHintId;
+        /// <summary>El lienzo abre la paleta de una imagen recién agregada.</summary>
+        public event Action<Guid> ImageAdded;
+
+        /// <summary>Las imágenes (la captura, las unidas o agregadas) quedan bloqueadas como fondo.</summary>
+        public void LockImagesAsBackground()
+        {
+            foreach (var a in Annotations) if (a.Tool == Tool.Image && !a.Locked) a.Locked = true;
+        }
+
+        void AnnounceImage(Guid id)
+        {
+            ImageCropId = null;
+            CropHintId = id;
+            ImageAdded?.Invoke(id);
+        }
         public double RectRadius = 4;
         public double PolygonSides = 5;
         public double StarPoints = 5;
@@ -2049,6 +2072,7 @@ namespace CapturaDeL
             Add(a);
             SelectedId = a.Id;
             Tool = Tool.Select;
+            AnnounceImage(a.Id);
         }
 
         // ---------- Fondo y lienzo ----------

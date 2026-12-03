@@ -280,6 +280,33 @@ namespace CapturaDeL
                 return $"{w}×{h} exacto (baja, sube y retrocede al final)";
             });
 
+            T("unidor_pantalla_completa", () =>
+            {
+                // Toda la pantalla: una barra lateral fija (con dibujos) a la izquierda y la página que baja a la derecha.
+                int W = 120, SB = 30, PH = 2400, H = 400;
+                var rnd = new Random(2);
+                var page = new byte[(W - SB) * PH];
+                for (int y = 0; y < PH; y++) for (int x = 0; x < W - SB; x++) page[y * (W - SB) + x] = (byte)(y % 9 == 0 ? 255 : rnd.Next(256));
+                var side = new byte[SB * H];
+                for (int i = 0; i < side.Length; i++) side[i] = (byte)rnd.Next(256);
+                byte[] Frame(int off)
+                {
+                    var f = new byte[W * 4 * H];
+                    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                        {
+                            byte v = x < SB ? side[y * SB + x] : y < 30 ? (byte)(y == 4 ? 220 : 40) : page[(off + y - 30) * (W - SB) + (x - SB)];
+                            int k = (y * W + x) * 4; f[k] = v; f[k + 1] = v; f[k + 2] = v; f[k + 3] = 255;
+                        }
+                    return f;
+                }
+                var offs = new[] { 0, 0, 70, 160, 260, 380, 500, 640, 780, 900, 1000 };
+                var (px, w, h) = ScrollingCapture.StitchFrames(offs.Select(o => (Frame(o), W, H)));
+                Check(w == W - SB, $"sin la barra lateral fija (ancho {w})");
+                Check(h == 30 + 1000 + 370, $"alto final {h}");
+                for (int y = 0; y < 1000 + 370; y++) for (int x = 0; x < w; x++) if (px[((30 + y) * w + x) * 4] != page[y * (W - SB) + x]) throw new Exception($"fila {y} distinta");
+                return $"{w}×{h} exacto con una barra fija al lado";
+            });
+
             T("editor_exportar", () =>
             {
                 var m = new EditorModel(sample, 1);
@@ -537,6 +564,8 @@ namespace CapturaDeL
                 int w0 = m.Image.PixelWidth, h0 = m.Image.PixelHeight;
                 m.Join(new List<BitmapSource> { sample }, true);
                 var joined = m.Annotations.Last(x => x.Tool == Tool.Image);
+                Check(m.Annotations.First(x => x.Tool == Tool.Image).Locked && !joined.Locked, "la captura queda fija y la unida se puede mover");
+                Check(m.CropHintId == joined.Id, "la imagen unida muestra «Recortar imagen» resaltado");
                 m.BeginImageCrop(joined.Id);
                 Check(m.ImageCropId == joined.Id, "doble clic: recortar la imagen");
                 var full0 = joined.FullImageRect;
@@ -553,6 +582,9 @@ namespace CapturaDeL
                 Check(tx.FontName == "Georgia" && m.TextFontName == "Georgia", "tipo de letra de todo el texto");
                 tx.Spans.Add(new TextSpan { Start = 0, Length = 4, Font = "Consolas" });
                 Check(EditorRender.TextSize(tx).Width != w1, "el tipo de letra cambia el texto");
+                double h1 = EditorRender.TextSize(tx).Height;
+                tx.Spans.Add(new TextSpan { Start = 5, Length = 2, Size = tx.FontSize * 2 });
+                Check(EditorRender.TextSize(tx).Height > h1 + 5, "tamaño propio de unas palabras");
                 // Alinear y repartir.
                 var r1 = m.NewAnnotation(Tool.Rect, new Point(100, 420)); r1.End = new Point(160, 460); m.Add(r1);
                 var r2 = m.NewAnnotation(Tool.Rect, new Point(230, 470)); r2.End = new Point(300, 520); m.Add(r2);
@@ -567,6 +599,10 @@ namespace CapturaDeL
                 m.ImageCropId = joined.Id;
                 Imaging.Save(m.Export(), Path.Combine(shots, "09-recorte-letra-alinear.png"));
                 m.ImageCropId = null;
+                // Al elegir otra herramienta, las imágenes quedan fijas (también al volver a Mover).
+                m.Tool = Tool.Arrow;
+                m.Tool = Tool.Select;
+                Check(m.Annotations.Where(x => x.Tool == Tool.Image).All(x => x.Locked), "las imágenes quedan fijas como fondo");
                 // Captura larga: PDF con páginas.
                 var tall = Imaging.Render(new DrawingVisual(), 400, 1500);
                 string pdf = Path.Combine(dir, "larga.pdf");
@@ -584,6 +620,10 @@ namespace CapturaDeL
                     var vm = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 2 };
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Arrow, Start = new Point(400, 100), End = new Point(200, 250), Color = Colors.Red, From = 0.5, To = 1.5 });
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Text, Start = new Point(40, 40), Text = "Mira aquí", Color = Colors.Blue, From = 0, To = 2 });
+                    vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Zoom, Start = new Point(100, 80), End = new Point(300, 200), From = 1, To = 1.8 });
+                    var tm = vm.Marks[1];
+                    vm.DragHandle(tm, tm.Copy(), 0, new Point(tm.Start.X + 420, tm.Start.Y));
+                    Check(tm.Size > 1.5, "el texto del video se agranda por su esquina");
                     var res = vm.Export(src, outv, 0, 2, true).GetAwaiter().GetResult();
                     Check(res != null && new FileInfo(outv).Length > 1000, "video con anotaciones");
                     Imaging.Save(vm.Frame(vm.Marks[0], 640, 360), Path.Combine(shots, "10-marca-video.png"));

@@ -95,6 +95,18 @@ namespace CapturaDeL
             Children.Add(sceneHost);
             Children.Add(overlayHost);
             m.Changed += Redraw;
+            // Imagen recién agregada (o unida): se abre su paleta con «Recortar imagen» resaltado.
+            m.ImageAdded += id =>
+            {
+                var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
+                t.Tick += (s, e) =>
+                {
+                    t.Stop();
+                    var a = m.Annotations.FirstOrDefault(x => x.Id == id);
+                    if (a != null && IsLoaded) { Redraw(); ShowPalette(a, true, null); }
+                };
+                t.Start();
+            };
             Action formulaReady = () => Redraw();
             Loaded += (s, e) => { CapturaDeL.Formula.Ready -= formulaReady; CapturaDeL.Formula.Ready += formulaReady; };
             Unloaded += (s, e) => CapturaDeL.Formula.Ready -= formulaReady;
@@ -411,6 +423,12 @@ namespace CapturaDeL
                 using (var c = g.Open()) { c.BeginFigure(pts[0], false, true); c.PolyLineTo(pts.Skip(1).ToList(), true, false); }
                 dc.DrawGeometry(null, SelPen, g);
             }
+            if (m.ImageCropId == s.Id)
+            {
+                // Recortando: marcas negras de recorte (como en Word) en las esquinas y en el medio de cada lado.
+                DrawCropMarks(dc, s);
+                return;
+            }
             foreach (var h in Handles(s))
             {
                 if (h.Key.StartsWith("lg:")) { DrawGhostDot(dc, ToScreen(h.Value)); continue; }
@@ -550,10 +568,35 @@ namespace CapturaDeL
             return o;
         }
 
+        /// <summary>Marcas de recorte: en las esquinas una «L» y en los lados una rayita, negras y gruesas con borde blanco.</summary>
+        void DrawCropMarks(DrawingContext dc, Annotation a)
+        {
+            var b = a.FrameBox;
+            double L = 16 / Zoom, half = 10 / Zoom;
+            var segs = new List<(Point, Point)>();
+            foreach (var kv in BoxHandles(b))
+            {
+                var p = kv.Value; string k = kv.Key;
+                double sx = k.Contains('l') ? 1 : -1, sy = k.Contains('t') ? 1 : -1;
+                if (k.Length == 2)
+                {
+                    segs.Add((p, new Point(p.X + sx * L, p.Y)));
+                    segs.Add((p, new Point(p.X, p.Y + sy * L)));
+                }
+                else if (k == "l" || k == "r") segs.Add((new Point(p.X, p.Y - half), new Point(p.X, p.Y + half)));
+                else segs.Add((new Point(p.X - half, p.Y), new Point(p.X + half, p.Y)));
+            }
+            foreach (var (w, br) in new[] { (7.0, (Brush)Brushes.White), (4.0, (Brush)Brushes.Black) })
+            {
+                var pen = new Pen(br, w) { StartLineCap = PenLineCap.Square, EndLineCap = PenLineCap.Square };
+                foreach (var (p, q) in segs) dc.DrawLine(pen, ToScreen(a.ToWorld(p)), ToScreen(a.ToWorld(q)));
+            }
+        }
+
         /// <summary>Perilla de giro: arriba del elemento, a 30 puntos.</summary>
         (Point b, Point k)? Knob(Annotation a)
         {
-            if (!a.CanRotate || a.Tool == Tool.Counter) return null;
+            if (!a.CanRotate || a.Tool == Tool.Counter || m.ImageCropId == a.Id) return null;
             var box = a.FrameBox;
             var b = new Point(box.X + box.Width / 2, box.Y);
             var k = new Point(box.X + box.Width / 2, box.Y - 30 / Zoom);
@@ -717,6 +760,7 @@ namespace CapturaDeL
                 return;
             }
             if (e.ChangedButton != MouseButton.Left) return;
+            m.CropHintId = null;
             if (editing != null) { CommitText(); return; }
             // Cuentagotas (herramienta): este clic toma el color y lo muestra con su código.
             if (m.Tool == Tool.Eyedropper && !m.Eyedropping)
@@ -747,7 +791,13 @@ namespace CapturaDeL
             if (e.ClickCount == 2)
             {
                 var hitText = HitTest(downImg, false, true);
-                if (hitText != null && hitText.Tool == Tool.Text) { BeginTextEdit(hitText, false, p); return; }
+                if (hitText != null && hitText.Tool == Tool.Text)
+                {
+                    // Editar un texto deja activa Mover (V): al terminar no se crean textos nuevos.
+                    if (m.Tool != Tool.Select) { m.Tool = Tool.Select; SelectionChanged?.Invoke(); }
+                    BeginTextEdit(hitText, false, p);
+                    return;
+                }
                 if (hitText != null && hitText.Tool == Tool.Formula) { EditFormula(hitText, false); return; }
                 // Doble clic en una imagen: recortarla (sus tiradores recortan).
                 if (hitText != null && hitText.Tool == Tool.Image) { m.BeginImageCrop(hitText.Id); SelectionChanged?.Invoke(); Redraw(); return; }
@@ -1585,6 +1635,25 @@ namespace CapturaDeL
             };
         }
 
+        /// <summary>Tamaño mientras se escribe (píxeles de la imagen): a lo seleccionado, o a todo el texto si no hay selección.</summary>
+        public void ApplyEditingSize(double imgPx)
+        {
+            if (textBox == null || editing == null) return;
+            if (!textBox.Selection.IsEmpty)
+            {
+                textBox.Selection.ApplyPropertyValue(TextElement.FontSizeProperty, Math.Max(1, imgPx * Zoom));
+            }
+            else
+            {
+                editing.FontSize = imgPx;
+                m.FontSizePt = Math.Round(imgPx / m.Scale);
+                foreach (var block in textBox.Document.Blocks)
+                    if (block is Paragraph para) foreach (var r in Runs(para.Inlines)) r.ClearValue(TextElement.FontSizeProperty);
+            }
+            PositionTextBox();
+            textBox.Focus();
+        }
+
         /// <summary>Tipo de letra mientras se escribe: a lo seleccionado, o a todo el texto si no hay selección.</summary>
         public void ApplyEditingFont(string family)
         {
@@ -1656,6 +1725,7 @@ namespace CapturaDeL
                         if (deco.Count > 0) run.TextDecorations = deco;
                         if (!string.IsNullOrEmpty(span.Color)) run.Foreground = new SolidColorBrush(Theme.FromHexString(span.Color));
                         if (!string.IsNullOrEmpty(span.Font)) run.FontFamily = new FontFamily(span.Font);
+                        if (span.Size.HasValue && span.Size.Value > 1) run.FontSize = Math.Max(1, span.Size.Value * Zoom);
                     }
                     para.Inlines.Add(run);
                     i = end;
@@ -1681,6 +1751,7 @@ namespace CapturaDeL
             var a = editing;
             var baseColor = EditorRender.TextColor(a);
             string baseFamily = textBox.FontFamily?.Source;
+            double baseSize = textBox.FontSize;
             var sb = new System.Text.StringBuilder();
             var spans = new List<TextSpan>();
             bool firstPara = true;
@@ -1705,6 +1776,7 @@ namespace CapturaDeL
                     if (deco != null && deco.Any(d => d.Location == TextDecorationLocation.Strikethrough)) { span.Strike = true; any = true; }
                     if (run.Foreground is SolidColorBrush fb && fb.Color != baseColor) { span.Color = Theme.ToHex(fb.Color); any = true; }
                     if (run.FontFamily != null && run.FontFamily.Source != baseFamily) { span.Font = run.FontFamily.Source; any = true; }
+                    if (Math.Abs(run.FontSize - baseSize) > 0.05) { span.Size = run.FontSize / Zoom; any = true; }
                     if (any) spans.Add(span);
                 }
             }

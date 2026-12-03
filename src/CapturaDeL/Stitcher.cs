@@ -21,6 +21,8 @@ namespace CapturaDeL
         int contentTop;          // < 0 si se subió por encima del inicio
         int offset;
         byte[] footer; int footerRows;
+        // Columnas que de verdad se desplazan (sin barras laterales fijas); en la muestra de 256 columnas.
+        int bandLo, bandHi = -1;
         public int Still { get; private set; }
         public int Misses { get; private set; }
         public int MaxHeight = 40000;
@@ -41,7 +43,7 @@ namespace CapturaDeL
 
         public int Add(byte[] px, int w, int h)
         {
-            var sig = Signatures(px, w, h);
+            var sig = Signatures(px, w, h, bandLo, bandHi);
             if (first == null)
             {
                 first = px; W = w; H = h;
@@ -57,9 +59,17 @@ namespace CapturaDeL
             if (Same(sig, prevSig)) { Still++; return Height; }
             Still = 0;
 
-            // Primer movimiento: cabecera y pie fijos (filas que no cambian respecto del primer fotograma).
+            // Primer movimiento: columnas que se desplazan (sin barras laterales fijas), luego cabecera y pie fijos.
             if (!fixedFound)
             {
+                var band = MovingBand(first, px, W, H);
+                if (band.lo >= 0)
+                {
+                    bandLo = band.lo; bandHi = band.hi;
+                    sig = Signatures(px, w, h, bandLo, bandHi);
+                    firstSig = Signatures(first, W, H, bandLo, bandHi);
+                    if (Same(sig, firstSig)) { Still++; return Height; }
+                }
                 int top = 0;
                 while (top < H / 3 && sig[top] == firstSig[top]) top++;
                 int bot = 0;
@@ -143,8 +153,41 @@ namespace CapturaDeL
             return true;
         }
 
+        /// <summary>
+        /// Columnas (en píxeles) que quedan en la imagen final: la zona que se desplaza más los márgenes lisos
+        /// que la rodean; las barras laterales fijas quedan fuera (se repetirían en cada tramo).
+        /// </summary>
+        (int x0, int x1) KeptColumns()
+        {
+            if (bandHi <= bandLo || first == null) return (0, W);
+            int cols = Math.Min(W, 256);
+            int x0 = (int)((long)bandLo * W / cols), x1 = (int)Math.Min(W, (long)bandHi * W / cols + 1);
+            bool Uniform(int x)
+            {
+                int mn = 255, mx = 0;
+                for (int y = lo; y < hi; y += 2) { int v = Lum(first, (y * W + x) * 4); if (v < mn) mn = v; if (v > mx) mx = v; if (mx - mn > 6) return false; }
+                return true;
+            }
+            while (x0 > 0 && Uniform(x0 - 1)) x0--;
+            while (x1 < W && Uniform(x1)) x1++;
+            return (x0, x1);
+        }
+
         /// <summary>Imagen final en BGRA.</summary>
         public byte[] Compose(out int width, out int height)
+        {
+            var full = ComposeFull(out width, out height);
+            if (full == null) return null;
+            var (x0, x1) = KeptColumns();
+            if (x0 == 0 && x1 == width) return full;
+            int nw = x1 - x0;
+            var o = new byte[nw * 4 * height];
+            for (int y = 0; y < height; y++) Buffer.BlockCopy(full, (y * width + x0) * 4, o, y * nw * 4, nw * 4);
+            width = nw;
+            return o;
+        }
+
+        byte[] ComposeFull(out int width, out int height)
         {
             width = W; height = 0;
             if (first == null) return null;
@@ -169,17 +212,51 @@ namespace CapturaDeL
             return o;
         }
 
-        /// <summary>Firma por fila (0 = fila uniforme, que no se usa para comparar).</summary>
-        public static uint[] Signatures(byte[] px, int w, int h)
+        static int Lum(byte[] px, int i) => (px[i + 2] + px[i + 1] * 2 + px[i]) / 4;
+
+        /// <summary>
+        /// Columnas que cambian entre dos fotogramas (el contenido que se desplaza), en la muestra de 256 columnas.
+        /// Se toma el tramo más ancho (con pequeños huecos). (-1, -1) si es casi todo el ancho o no hay tramo claro.
+        /// </summary>
+        static (int lo, int hi) MovingBand(byte[] a, byte[] b, int w, int h)
+        {
+            int cols = Math.Min(w, 256);
+            var changed = new bool[cols];
+            for (int c = 0; c < cols; c++)
+            {
+                int x = cols == w ? c : (int)((long)c * w / cols);
+                for (int y = 0; y < h; y += 3)
+                {
+                    int i = (y * w + x) * 4;
+                    if (Math.Abs(Lum(a, i) - Lum(b, i)) > 6) { changed[c] = true; break; }
+                }
+            }
+            int bestLo = -1, bestHi = -1, gapMax = Math.Max(3, cols / 40);
+            int c0 = 0;
+            while (c0 < cols)
+            {
+                if (!changed[c0]) { c0++; continue; }
+                int c1 = c0, gap = 0, last = c0;
+                while (c1 < cols && gap <= gapMax) { if (changed[c1]) { last = c1; gap = 0; } else gap++; c1++; }
+                if (last + 1 - c0 > bestHi - bestLo) { bestLo = c0; bestHi = last + 1; }
+                c0 = last + 1;
+            }
+            if (bestLo < 0 || bestHi - bestLo < Math.Max(8, cols / 16) || bestHi - bestLo >= cols * 0.95) return (-1, -1);
+            return (bestLo, bestHi);
+        }
+
+        /// <summary>Firma por fila (0 = fila uniforme, que no se usa para comparar). Solo las columnas lo..hi (de 256) si se indican.</summary>
+        public static uint[] Signatures(byte[] px, int w, int h, int lo = 0, int hi = -1)
         {
             var o = new uint[h];
             int cols = Math.Min(w, 256);
+            int c0 = hi > lo && lo >= 0 ? lo : 0, c1 = hi > lo && lo >= 0 ? Math.Min(hi, cols) : cols;
             for (int y = 0; y < h; y++)
             {
                 uint hash = 2166136261;
                 int mn = 255, mx = 0;
                 int row = y * w * 4;
-                for (int c = 0; c < cols; c++)
+                for (int c = c0; c < c1; c++)
                 {
                     int x = cols == w ? c : (int)((long)c * w / cols);
                     int i = row + x * 4;
