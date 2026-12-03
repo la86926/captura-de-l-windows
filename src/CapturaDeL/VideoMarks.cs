@@ -203,9 +203,9 @@ namespace CapturaDeL
             {
                 double f = Math.Max(0, z.From - a), t = Math.Min(b - a, z.To - a);
                 if (t <= f) continue;
-                var r = ZoomRect(z);
-                int zw = Math.Max(2, (int)Math.Round(r.Width) / 2 * 2), zh = Math.Max(2, (int)Math.Round(r.Height) / 2 * 2);
-                int zx = Math.Max(0, Math.Min(w - zw, (int)Math.Round(r.X))), zy = Math.Max(0, Math.Min(h - zh, (int)Math.Round(r.Y)));
+                var zr = ZoomRect(z);
+                int zw = Math.Max(2, (int)Math.Round(zr.Width) / 2 * 2), zh = Math.Max(2, (int)Math.Round(zr.Height) / 2 * 2);
+                int zx = Math.Max(0, Math.Min(w - zw, (int)Math.Round(zr.X))), zy = Math.Max(0, Math.Min(h - zh, (int)Math.Round(zr.Y)));
                 zc++;
                 filter.Append($"[{last}]split[za{zc}][zb{zc}];[zb{zc}]crop={zw}:{zh}:{zx}:{zy},scale={w}:{h},setsar=1[zc{zc}];[za{zc}][zc{zc}]overlay=0:0:enable='between(t,{ci(f)},{ci(t)})'[z{zc}];");
                 last = $"z{zc}";
