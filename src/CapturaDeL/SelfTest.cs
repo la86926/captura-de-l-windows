@@ -659,6 +659,10 @@ namespace CapturaDeL
                     var c0 = cam.Camera(0.2); var c1 = cam.Camera(0.7); var c2 = cam.Camera(1.2); var c3 = cam.Camera(1.7); var c4 = cam.Camera(3);
                     Check(c0.Width == 640 && c1.Width < 640 && c1.Width > 320 && Math.Abs(c2.Width - 320) < 1 && c3.X > 0 && c3.X < 320 && Math.Abs(c3.Width - 320) < 1 && c4.Width == 640,
                         "el zoom se acerca, se mueve al siguiente y se aleja suave");
+                    var cam2 = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 6 };
+                    cam2.Marks.Add(new VideoMark { Kind = VideoMarkKind.Zoom, Start = new Point(0, 0), End = new Point(320, 180), From = 1, To = 5, Fade = 0.3, FadeOut = 2 });
+                    Check(Math.Abs(cam2.Camera(1.4).Width - 320) < 1 && Math.Abs(cam2.Camera(2.9).Width - 320) < 1 && cam2.Camera(4).Width > 330 && cam2.Camera(4).Width < 630,
+                        "acercar rápido, quedarse fijo y alejar lento");
                     Settings.Current.VideoMagnet = mag;
                     cm.Segments[1].Position = 1.5;
                     var cres = cm.Build(srcA, cutOut, new Size(640, 360), false).GetAwaiter().GetResult();

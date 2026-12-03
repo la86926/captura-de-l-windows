@@ -372,7 +372,19 @@ namespace CapturaDeL
                 var m = marks.Marks[i];
                 bool sel = marks.Selected == m.Id;
                 var c = m.Color;
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(sel ? 242 : 153), c.R, c.G, c.B)), sel ? new Pen(Theme.Brush(0x000000, 120), 1) : null, LaneRect(i, m), 4, 4);
+                var lr = LaneRect(i, m);
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(sel ? 242 : 153), c.R, c.G, c.B)), sel ? new Pen(Theme.Brush(0x000000, 120), 1) : null, lr, 4, 4);
+                // Entrada y salida (en el zoom: acercar y alejar) más claras en las puntas de la barra.
+                if (m.Anim != VideoMarkAnim.None && lr.Width > 8)
+                {
+                    var (fi, fo) = marks.Ramps(m);
+                    dc.PushClip(new RectangleGeometry(lr, 4, 4));
+                    var light = Theme.Brush(0xFFFFFF, 102);
+                    dc.DrawRectangle(light, null, new Rect(lr.Left, lr.Top, Math.Min(lr.Width, fi * Pps), lr.Height));
+                    double wo = Math.Min(lr.Width, fo * Pps);
+                    dc.DrawRectangle(light, null, new Rect(lr.Right - wo, lr.Top, wo, lr.Height));
+                    dc.Pop();
+                }
             }
             dc.Pop();
             // Línea larga de recortar: se ve dónde va a quedar el corte.

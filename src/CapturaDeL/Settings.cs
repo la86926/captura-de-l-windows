@@ -138,6 +138,8 @@ namespace CapturaDeL
         /// <summary>Anotaciones del video: cómo entran y salen (None, Fade, Rise) y cuánto tarda (s).</summary>
         public string VideoMarkAnim { get; set; } = "Fade";
         public double VideoMarkFade { get; set; } = 0.4;
+        /// <summary>Salida de las anotaciones del video (en el zoom: lo que tarda en alejarse).</summary>
+        public double VideoMarkFadeOut { get; set; } = -1;
         /// <summary>Imán de la línea de tiempo del video: los trozos quedan pegados.</summary>
         public bool VideoMagnet { get; set; } = true;
         public int GifFps { get; set; } = 15;

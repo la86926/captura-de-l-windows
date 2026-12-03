@@ -30,7 +30,8 @@ namespace CapturaDeL
         TextBlock markTimes, fadeLabel;
         List<Button> animBtns = new List<Button>();
         List<Button> kindBtns = new List<Button>();
-        Slider fadeSlider;
+        Slider fadeSlider, fadeOutSlider;
+        TextBlock inName, outName, fadeOutLabel;
         bool syncingMarks;
         Button annotateBtn, cutBtn, trimBtn, magnetBtn;
         // Reproducción por trozos: en qué trozo va (-1 = en un hueco negro) y desde cuándo corre el hueco.
@@ -276,9 +277,11 @@ namespace CapturaDeL
         void UpdateZoom()
         {
             // La cámara se acerca, se mueve y se aleja suave; mientras se ajusta un zoom se ve su marco.
-            bool editingZoom = marks.Editing && marks.Kind == VideoMarkKind.Zoom;
-            Guid? skip = marks.Editing ? marks.Selected : null;
-            var z = marks.Marks.LastOrDefault(m => m.Kind == VideoMarkKind.Zoom && marks.Visible(m) && m.Id != skip);
+            // El zoom siempre se ve al pasar por él (elegido o no). Solo con la herramienta Zoom en pausa,
+            // o mientras se jala su marco, se ve el marco para ajustarlo.
+            bool editingZoom = (marks.Editing && marks.Kind == VideoMarkKind.Zoom && !playing) || marks.AdjustingZoom;
+            Guid? skip = null;
+            var z = marks.Marks.LastOrDefault(m => m.Kind == VideoMarkKind.Zoom && marks.Visible(m));
             marks.ZoomPreviewing = editingZoom ? null : z?.Id;
             double W = player.ActualWidth, H = player.ActualHeight, vw = marks.VideoSize.Width, vh = marks.VideoSize.Height;
             var zr = editingZoom ? new Rect(0, 0, vw, vh) : marks.Camera(marks.Current, skip);
@@ -465,21 +468,33 @@ namespace CapturaDeL
                 animBtns.Add(ab);
                 animRow.Children.Add(ab);
             }
-            fadeSlider = UI.Slider(0.1, 1.5, marks.FadeSeconds, v =>
+            // Entrada y salida por separado (en el zoom: acercar y alejar; en medio la imagen queda fija con zoom).
+            inName = UI.Text("Entrada", 12, null, Theme.TextSoft); inName.Margin = new Thickness(10, 0, 6, 0);
+            animRow.Children.Add(inName);
+            fadeSlider = UI.Slider(0.1, 3, marks.FadeSeconds, v =>
             {
                 if (syncingMarks) return;
                 marks.FadeSeconds = v;
                 var m = marks.SelectedMark;
                 if (m != null) m.Fade = v;
-                if (fadeLabel != null) fadeLabel.Text = v.ToString("0.0", CultureInfo.InvariantCulture) + " s";
-                marksLayer?.InvalidateVisual();
-            }, 140);
-            fadeSlider.Margin = new Thickness(10, 0, 6, 0);
-            fadeSlider.VerticalAlignment = VerticalAlignment.Center;
+                Refresh();
+            }, 110);
             animRow.Children.Add(fadeSlider);
-            fadeLabel = UI.Text(marks.FadeSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s", 11.5, null, Theme.TextSoft);
-            fadeLabel.VerticalAlignment = VerticalAlignment.Center;
+            fadeLabel = UI.Text("", 11.5, null, Theme.TextSoft); fadeLabel.Margin = new Thickness(6, 0, 0, 0);
             animRow.Children.Add(fadeLabel);
+            outName = UI.Text("Salida", 12, null, Theme.TextSoft); outName.Margin = new Thickness(12, 0, 6, 0);
+            animRow.Children.Add(outName);
+            fadeOutSlider = UI.Slider(0.1, 3, marks.FadeOutSeconds, v =>
+            {
+                if (syncingMarks) return;
+                marks.FadeOutSeconds = v;
+                var m = marks.SelectedMark;
+                if (m != null) m.FadeOut = v;
+                Refresh();
+            }, 110);
+            animRow.Children.Add(fadeOutSlider);
+            fadeOutLabel = UI.Text("", 11.5, null, Theme.TextSoft); fadeOutLabel.Margin = new Thickness(6, 0, 0, 0);
+            animRow.Children.Add(fadeOutLabel);
             sp.Children.Add(animRow);
             return sp;
         }
@@ -496,10 +511,14 @@ namespace CapturaDeL
             foreach (var ab in animBtns) if ((VideoMarkAnim)ab.Tag != an) ab.ClearValue(BackgroundProperty);
             if (fadeSlider != null)
             {
-                double fv = m?.Fade ?? marks.FadeSeconds;
-                syncingMarks = true; fadeSlider.Value = fv; syncingMarks = false;
-                fadeSlider.IsEnabled = an != VideoMarkAnim.None;
+                double fv = m?.Fade ?? marks.FadeSeconds, fo = m?.FadeOut ?? marks.FadeOutSeconds;
+                bool isZoom = (m?.Kind ?? marks.Kind) == VideoMarkKind.Zoom;
+                syncingMarks = true; fadeSlider.Value = fv; fadeOutSlider.Value = fo; syncingMarks = false;
+                fadeSlider.IsEnabled = fadeOutSlider.IsEnabled = an != VideoMarkAnim.None;
                 fadeLabel.Text = fv.ToString("0.0", CultureInfo.InvariantCulture) + " s";
+                fadeOutLabel.Text = fo.ToString("0.0", CultureInfo.InvariantCulture) + " s";
+                inName.Text = isZoom ? "Acercar" : "Entrada";
+                outName.Text = isZoom ? "Alejar" : "Salida";
             }
         }
 
@@ -543,7 +562,7 @@ namespace CapturaDeL
                 }
                 else
                 {
-                    marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Color = marks.Color, From = t, To = Math.Min(marks.Duration, t + 3), Anim = marks.Anim, Fade = marks.FadeSeconds,
+                    marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Color = marks.Color, From = t, To = Math.Min(marks.Duration, t + 3), Anim = marks.Anim, Fade = marks.FadeSeconds, FadeOut = marks.FadeOutSeconds,
                         Layer = overlay, LayerBox = box, LayerAnnotations = drawn });
                 }
                 if (!marks.Editing) ToggleAnnotate();

@@ -29,7 +29,8 @@ namespace CapturaDeL
         public double From, To;           // segundos
         public double Size = 1;           // texto: tamaño (1 = el normal)
         public VideoMarkAnim Anim = VideoMarkAnim.Fade;
-        public double Fade = 0.4;         // segundos de la entrada y de la salida
+        public double Fade = 0.4;         // segundos de la entrada (zoom: lo que tarda en acercarse)
+        public double FadeOut = 0.4;      // segundos de la salida (zoom: lo que tarda en alejarse)
         public BitmapSource Layer;        // dibujo hecho en el editor de imágenes (del tamaño del video)
         public Rect LayerBox;
         public List<Annotation> LayerAnnotations = new List<Annotation>();
@@ -58,6 +59,23 @@ namespace CapturaDeL
             get => Enum.TryParse(Settings.Current.VideoMarkAnim, out VideoMarkAnim a) ? a : VideoMarkAnim.Fade;
             set { Settings.Current.VideoMarkAnim = value.ToString(); Settings.Save(); }
         }
+        public double FadeOutSeconds
+        {
+            get => Settings.Current.VideoMarkFadeOut <= 0 ? FadeSeconds : Settings.Current.VideoMarkFadeOut;
+            set { Settings.Current.VideoMarkFadeOut = value; Settings.Save(); }
+        }
+        /// <summary>Se está ajustando el marco de un zoom con el mouse (mientras tanto se ve el marco, no el zoom).</summary>
+        public bool AdjustingZoom;
+
+        /// <summary>Entrada y salida de una marca en segundos, que siempre caben en su duración.</summary>
+        public (double fin, double fout) Ramps(VideoMark m, double? length = null)
+        {
+            double len = Math.Max(0.02, length ?? (m.To - m.From));
+            double fi = Math.Max(0.01, m.Fade), fo = Math.Max(0.01, m.FadeOut);
+            if (fi + fo > len) { double s = len / (fi + fo); fi *= s; fo *= s; }
+            return (fi, fo);
+        }
+
         public double FadeSeconds
         {
             get => Settings.Current.VideoMarkFade <= 0 ? 0.4 : Settings.Current.VideoMarkFade;
@@ -69,8 +87,8 @@ namespace CapturaDeL
         {
             if (t < m.From - 0.001 || t > m.To + 0.001) return (0, 0);
             if (m.Anim == VideoMarkAnim.None) return (1, 0);
-            double f = Math.Max(0.01, Math.Min(m.Fade, (m.To - m.From) / 2));
-            double k = Math.Min(1, Math.Max(0, Math.Min((t - m.From) / f, (m.To - t) / f)));
+            var (fi, fo) = Ramps(m);
+            double k = Math.Min(1, Math.Max(0, Math.Min((t - m.From) / fi, (m.To - t) / fo)));
             double e = k * k * (3 - 2 * k);
             return (e, m.Anim == VideoMarkAnim.Rise ? 1 - e : 0);
         }
@@ -138,15 +156,20 @@ namespace CapturaDeL
                 var zr = ZoomRect(z);
                 double from = Math.Max(z.From, keys[keys.Count - 1].t);
                 double to = Math.Max(from + 0.02, z.To);
-                double f = z.Anim == VideoMarkAnim.None ? 0.001 : Math.Max(0.05, Math.Min(z.Fade, (to - from) / 2));
+                // Acercar (entrada) y alejar (salida), cada uno con su tiempo; en medio la imagen queda fija con zoom.
+                bool chainedOut = i + 1 < zs.Count && zs[i + 1].From <= to + 0.05;
+                var rr = Ramps(z, chainedOut ? (to - from) * 2 : to - from);
+                double fi = z.Anim == VideoMarkAnim.None ? 0.001 : Math.Max(0.05, rr.fin);
+                double fo = z.Anim == VideoMarkAnim.None ? 0.001 : Math.Max(0.05, rr.fout);
                 bool chainedIn = lastEnd >= 0 && z.From <= lastEnd + 0.05;
+                double reached = Math.Min(to, from + fi);
                 keys.Add((from, chainedIn ? cur : full));
-                keys.Add((from + f, zr));
-                if (i + 1 < zs.Count && zs[i + 1].From <= to + 0.05)
-                    keys.Add((Math.Max(from + f, Math.Min(to, zs[i + 1].From)), zr));   // se queda hasta que empieza el siguiente
+                keys.Add((reached, zr));
+                if (chainedOut)
+                    keys.Add((Math.Max(reached, Math.Min(to, zs[i + 1].From)), zr));   // se queda hasta que empieza el siguiente
                 else
                 {
-                    keys.Add((Math.Max(from + f, to - f), zr));
+                    keys.Add((Math.Max(reached, to - fo), zr));
                     keys.Add((to, full));
                 }
                 cur = zr; lastEnd = to;
@@ -377,14 +400,14 @@ namespace CapturaDeL
                 else
                 {
                     // Entrada y salida suaves: la imagen se repite como video y se desvanece (y sube) a su tiempo.
-                    double fd = Math.Max(0.01, Math.Min(m.Fade, (t - f) / 2));
+                    var (fdi, fdo) = Ramps(m, t - f);
                     inputs.Append($" -loop 1 -framerate 30 -t {ci(b - a)} -i \"{png}\"");
-                    filter.Append($"[{k}:v]format=rgba,fade=t=in:st={ci(f)}:d={ci(fd)}:alpha=1,fade=t=out:st={ci(t - fd)}:d={ci(fd)}:alpha=1[mk{k}];");
+                    filter.Append($"[{k}:v]format=rgba,fade=t=in:st={ci(f)}:d={ci(fdi)}:alpha=1,fade=t=out:st={ci(t - fdo)}:d={ci(fdo)}:alpha=1[mk{k}];");
                     string y = "0";
                     if (m.Anim == VideoMarkAnim.Rise)
                     {
                         string d = ci(RiseDistance);
-                        y = $"if(lt(t\\,{ci(f + fd)})\\,(1-(t-{ci(f)})/{ci(fd)})*{d}\\,if(gt(t\\,{ci(t - fd)})\\,(t-{ci(t - fd)})/{ci(fd)}*{d}\\,0))";
+                        y = $"if(lt(t\\,{ci(f + fdi)})\\,(1-(t-{ci(f)})/{ci(fdi)})*{d}\\,if(gt(t\\,{ci(t - fdo)})\\,(t-{ci(t - fdo)})/{ci(fdo)}*{d}\\,0))";
                     }
                     filter.Append($"[{last}][mk{k}]overlay=x=0:y={y}:enable='between(t,{ci(f)},{ci(t)})'[{outLabel}];");
                 }
@@ -446,7 +469,7 @@ namespace CapturaDeL
             dc.PushTransform(new ScaleTransform(K, K));
             foreach (var m in model.Marks) if (model.Visible(m)) model.DrawAnimated(dc, m, model.Current);
             var s = model.SelectedMark;
-            if (model.Editing && s != null && model.Visible(s))
+            if (model.Editing && s != null && model.Visible(s) && s.Id != model.ZoomPreviewing)
             {
                 if (s.Kind != VideoMarkKind.Arrow)
                     dc.DrawRectangle(null, new Pen(Brushes.White, 1.5 / K) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) }, model.Box(s));
@@ -466,7 +489,12 @@ namespace CapturaDeL
             {
                 var hs = model.Handles(sel);
                 int hi = hs.FindIndex(h => (h - p).Length <= 9 / K);
-                if (hi >= 0) { grabbed = sel; grabbedOrig = sel.Copy(); grabbedHandle = hi; CaptureMouse(); e.Handled = true; return; }
+                if (hi >= 0)
+                {
+                    grabbed = sel; grabbedOrig = sel.Copy(); grabbedHandle = hi;
+                    if (sel.Kind == VideoMarkKind.Zoom) { model.AdjustingZoom = true; model.Notify(); }
+                    CaptureMouse(); e.Handled = true; return;
+                }
             }
             var hit = model.Hit(p);
             if (hit != null)
@@ -481,9 +509,9 @@ namespace CapturaDeL
                 model.Selected = null;
                 // Sin herramienta elegida, un clic en vacío solo quita la selección.
                 if (model.Kind == null) { dragStart = null; model.Notify(); e.Handled = true; return; }
-                var mark = new VideoMark { Kind = model.Kind.Value, Start = p, End = p, Color = model.Color, From = model.Current, To = Math.Min(model.Duration, model.Current + 3), Anim = model.Anim, Fade = model.FadeSeconds };
+                var mark = new VideoMark { Kind = model.Kind.Value, Start = p, End = p, Color = model.Color, From = model.Current, To = Math.Min(model.Duration, model.Current + 3), Anim = model.Anim, Fade = model.FadeSeconds, FadeOut = model.FadeOutSeconds };
                 if (model.Kind == VideoMarkKind.Text) { model.Add(mark); EditText?.Invoke(); }
-                else { model.Marks.Add(mark); model.Selected = mark.Id; creating = mark; }
+                else { model.Marks.Add(mark); model.Selected = mark.Id; creating = mark; if (mark.Kind == VideoMarkKind.Zoom) model.AdjustingZoom = true; }
             }
             CaptureMouse();
             model.Notify();
@@ -513,6 +541,7 @@ namespace CapturaDeL
                 creating.End = creating.Kind == VideoMarkKind.Arrow ? new Point(creating.Start.X - d, creating.Start.Y + d * 0.6) : new Point(creating.Start.X + d, creating.Start.Y + d * 0.6);
             }
             creating = null; moving = null; dragStart = null; grabbed = null; grabbedOrig = null;
+            model.AdjustingZoom = false;
             ReleaseMouseCapture();
             model.Notify();
         }
