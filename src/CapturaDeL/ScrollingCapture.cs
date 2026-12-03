@@ -37,20 +37,13 @@ namespace CapturaDeL
         /// <summary>Fotogramas seguidos sin cambio mientras el automático baja de verdad (puntero dentro): al llegar a 8, terminó la página.</summary>
         int stillWhileAuto;
 
-        /// <summary>Captura larga automática: baja sola hasta el final y se guarda (PNG y PDF) sin preguntar.</summary>
-        bool autoSave, pendingAutoSave;
+        /// <summary>Dónde estaba el puntero al empezar: mientras no se mueva, el automático baja aunque esté fuera del área.</summary>
+        SD.Point startMouse;
+        bool mouseMovedSinceStart;
 
-        public void Start(bool autoSave = false)
+        public void Start()
         {
             if (Active) return;
-            pendingAutoSave = autoSave;
-            if (autoSave)
-            {
-                // Captura larga automática: toda la pantalla donde está el puntero, sin elegir nada.
-                var mon = ScreenCapture.MonitorAt(Native.CursorPhysical());
-                if (mon != null) Begin(mon, mon.Bounds);
-                return;
-            }
             SelectionOverlay.Present(SelectionMode.Scroll, r =>
             {
                 if (r.Cancelled || r.Rect.Width < 40 || r.Rect.Height < 40) return;
@@ -61,6 +54,18 @@ namespace CapturaDeL
         bool PointerInside
         {
             get { var p = Native.CursorPhysical(); return rect.Contains(p); }
+        }
+
+        /// <summary>¿Puede bajar ahora? Al empezar, con el mouse quieto, sí (aunque quede en el borde del área);
+        /// una vez que se mueve: dentro del área sigue, fuera se pausa.</summary>
+        bool AutoCanRun()
+        {
+            if (!mouseMovedSinceStart)
+            {
+                var p = Native.CursorPhysical();
+                if (Math.Abs(p.X - startMouse.X) + Math.Abs(p.Y - startMouse.Y) > 5) mouseMovedSinceStart = true;
+            }
+            return mouseMovedSinceStart ? PointerInside : true;
         }
 
         void Begin(ScreenInfo s, SD.Rectangle r)
@@ -80,22 +85,22 @@ namespace CapturaDeL
             autoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
             autoTimer.Tick += (o, e) => AutoScroll();
             autoTimer.Start();
-            // Enter termina, igual que «Listo».
+            // Enter termina, igual que «Listo»; Esc cancela, igual que «Cancelar».
             HotkeyManager.Shared.RegisterTemporary(0x0D, 0, () =>
             {
                 if (Active && (DateTime.Now - startedAt).TotalSeconds > 0.6) Finish();
             });
-            Tick();
-            autoSave = pendingAutoSave;
-            pendingAutoSave = false;
-            if (autoSave)
+            HotkeyManager.Shared.RegisterTemporary(0x1B, 0, () =>
             {
-                // El puntero va al centro del área (ahí se desplaza) y empieza a bajar sola.
-                Native.SetCursorPos(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
-                var go = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-                go.Tick += (o, e) => { go.Stop(); if (Active && !auto) SetAuto(1); };
-                go.Start();
-            }
+                if (Active && (DateTime.Now - startedAt).TotalSeconds > 0.3) Cancel();
+            });
+            Tick();
+            // Por defecto empieza a bajar sola (aunque el mouse quede quieto).
+            startMouse = Native.CursorPhysical();
+            mouseMovedSinceStart = false;
+            var go = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            go.Tick += (o, e) => { go.Stop(); if (Active && !auto) SetAuto(1); };
+            go.Start();
         }
 
         /// <summary>Esconde las ventanas de Captura de L (Ajustes, editor, fijadas…) que tapan el área.</summary>
@@ -224,7 +229,7 @@ namespace CapturaDeL
                     }
                     // Llegó al final de la página: el automático baja (puntero dentro) pero ya nada se mueve.
                     // Solo cuenta lo que pasa mientras baja de verdad (antes de entrar al área no termina nada).
-                    if (auto && PointerInside) stillWhileAuto = still > 0 ? stillWhileAuto + 1 : 0;
+                    if (auto && AutoCanRun()) stillWhileAuto = still > 0 ? stillWhileAuto + 1 : 0;
                     else stillWhileAuto = 0;
                     if (stillWhileAuto >= 8) Finish();
                 });
@@ -246,7 +251,7 @@ namespace CapturaDeL
         /// Si sacas el puntero del área (por ejemplo hacia «Listo»), se pausa.</summary>
         void AutoScroll()
         {
-            if (!Active || !auto || !PointerInside) { wheelCarry = 0; return; }
+            if (!Active || !auto || !AutoCanRun()) { wheelCarry = 0; return; }
             wheelCarry += AutoWheelPerSecond * 33 / 1000;
             if (wheelCarry < 6) return;
             int step = wheelCarry;
@@ -259,7 +264,6 @@ namespace CapturaDeL
             if (!Active) return;
             var st = stitcher;
             var scale = screen?.Scale ?? 1;
-            bool saveBoth = autoSave;
             Teardown();
             Task.Run(() =>
             {
@@ -271,39 +275,17 @@ namespace CapturaDeL
                 {
                     var (px, w, h) = t.Result;
                     if (px == null || h <= 0) { HUD.Toast("No se capturó nada", "close"); return; }
-                    if (saveBoth) SaveLong(Imaging.FromPixels(px, w, h), scale);
-                    else CaptureController.Deliver(Imaging.FromPixels(px, w, h), scale);
+                    CaptureController.Deliver(Imaging.FromPixels(px, w, h), scale);
                 });
             });
         }
 
         public void Cancel() => Teardown();
 
-        /// <summary>Guarda la captura larga en tu carpeta: un PNG y un PDF.</summary>
-        public static (string png, string pdf) SaveLong(System.Windows.Media.Imaging.BitmapSource img, double scale, bool quiet = false)
-        {
-            string png = null, pdf = null;
-            try
-            {
-                if (!quiet) { Sounds.Shutter(); History.Shared.AddImage(img); }
-                var folder = Settings.Current.SaveFolder;
-                System.IO.Directory.CreateDirectory(folder);
-                string name = FileNames.Next();
-                png = FileNames.Unique(folder, name, ".png");
-                Imaging.Save(img, png);
-                pdf = FileNames.Unique(folder, System.IO.Path.GetFileNameWithoutExtension(png), ".pdf");
-                PdfWriter.WriteImagePages(pdf, img, scale);
-                if (!quiet) HUD.Toast("Captura larga guardada (PNG y PDF)", "longDown", System.IO.Path.GetFileNameWithoutExtension(png));
-            }
-            catch (Exception ex) { HUD.Toast("No se pudo guardar", "close", ex.Message); }
-            return (png, pdf);
-        }
-
         void Teardown()
         {
             Active = false;
             auto = false;
-            autoSave = false;
             timer?.Stop(); timer = null;
             autoTimer?.Stop(); autoTimer = null;
             HotkeyManager.Shared.UnregisterTemporary();

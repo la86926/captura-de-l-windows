@@ -365,7 +365,6 @@ namespace CapturaDeL
         public VideoMarksTimeline(VideoMarksModel m, Action<double> seek)
         {
             model = m; this.seek = seek;
-            Cursor = Cursors.Hand;
         }
 
         const double Lane = 18;
@@ -414,8 +413,21 @@ namespace CapturaDeL
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (e.LeftButton != MouseButtonState.Pressed) return;
             var p = e.GetPosition(this);
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                // En los bordes de una barra, el cursor de recorte de tiempo «[ ]»; en el medio, la mano.
+                Cursor = Cursors.Arrow;
+                for (int i = model.Marks.Count - 1; i >= 0; i--)
+                {
+                    var m = model.Marks[i];
+                    double x0 = X(m.From), x1 = Math.Max(x0 + 6, X(m.To)), y = 7 + LaneOf(i) * Lane;
+                    if (p.Y < y - 2 || p.Y > y + 16 || p.X < x0 - 3 || p.X > x1 + 3) continue;
+                    Cursor = p.X < x0 + 7 ? MarkCursors.Trim(true) : p.X > x1 - 7 ? MarkCursors.Trim(false) : Cursors.Hand;
+                    break;
+                }
+                return;
+            }
             if (seeking) { seek(Math.Max(0, Math.Min(model.Duration, p.X / Math.Max(1, ActualWidth) * model.Duration))); return; }
             if (drag == null) return;
             double dt = (p.X - downX) / Math.Max(1, ActualWidth) * model.Duration;

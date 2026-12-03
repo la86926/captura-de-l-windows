@@ -928,6 +928,12 @@ namespace CapturaDeL
             if (drag == null)
             {
                 string h = editing == null ? HandleAtScreen(p) : null;
+                // Recortando una imagen: el cursor es la misma marca de recorte (la «L» o la rayita).
+                if (h != null && h.StartsWith("resize:") && m.ImageCropId != null && m.Selected?.Id == m.ImageCropId)
+                {
+                    Cursor = MarkCursors.Crop(h.Substring(7));
+                    return;
+                }
                 Cursor = h switch
                 {
                     "rotate" => Cursors.Hand,
