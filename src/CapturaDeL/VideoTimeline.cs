@@ -120,6 +120,14 @@ namespace CapturaDeL
             return true;
         }
 
+        /// <summary>Ancho y alto del video (Size.Empty si no se pudo leer).</summary>
+        public static Size ProbeSize(string file)
+        {
+            var r = FFmpeg.Run($"-hide_banner -i \"{file}\"", 20000);
+            var m = System.Text.RegularExpressions.Regex.Match(r.output ?? "", @"Video:.*?, (\d{2,5})x(\d{2,5})");
+            return m.Success ? new Size(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : Size.Empty;
+        }
+
         /// <summary>¿El video tiene audio?</summary>
         public static bool HasAudio(string file)
         {

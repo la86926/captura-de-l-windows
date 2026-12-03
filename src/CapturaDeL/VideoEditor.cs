@@ -130,16 +130,12 @@ namespace CapturaDeL
 
             player.MediaOpened += (s, e) =>
             {
-                if (cut.Segments.Count > 0) return;
-                duration = player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan.TotalSeconds : FFmpeg.Duration(path);
-                duration = Math.Max(0.1, duration);
-                cut.Reset(duration);
-                marks.Duration = duration;
                 if (player.NaturalVideoWidth > 0) marks.VideoSize = new Size(player.NaturalVideoWidth, player.NaturalVideoHeight);
-                curSeg = 0;
-                Refresh();
-                _ = cut.LoadThumbs(path, duration, () => Dispatcher.BeginInvoke(new Action(() => timeline.InvalidateVisual())));
+                InitMedia(player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan.TotalSeconds : FFmpeg.Duration(path), Size.Empty);
             };
+            // La duración y el tamaño también se leen del archivo (por si el reproductor tarda o no abre).
+            System.Threading.Tasks.Task.Run(() => (FFmpeg.Duration(path), VideoCutModel.ProbeSize(path)))
+                .ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => { if (t.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) InitMedia(t.Result.Item1, t.Result.Item2); })));
             player.MediaEnded += (s, e) => { if (playing) Advance(); };
             player.Source = new Uri(path);
             player.Play(); player.Pause();
@@ -155,6 +151,19 @@ namespace CapturaDeL
             };
             Closed += (s, e) => { tick.Stop(); player.Close(); };
             SyncTools();
+        }
+
+        /// <summary>Al abrir: un solo trozo con todo el video, y sus miniaturas.</summary>
+        void InitMedia(double d, Size size)
+        {
+            if (!size.IsEmpty && size.Width > 0 && marks.VideoSize == new Size(1920, 1080)) marks.VideoSize = size;
+            if (cut.Segments.Count > 0 || d <= 0 || double.IsNaN(d)) return;
+            duration = Math.Max(0.1, d);
+            cut.Reset(duration);
+            marks.Duration = duration;
+            curSeg = 0;
+            Refresh();
+            _ = cut.LoadThumbs(path, duration, () => Dispatcher.BeginInvoke(new Action(() => timeline.InvalidateVisual())));
         }
 
         IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
