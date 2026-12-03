@@ -349,16 +349,16 @@ namespace CapturaDeL
             string last = "0:v";
             int k = 0, zc = 0;
             // Zoom primero (las flechas y textos quedan encima, sin agrandarse): la cámara se acerca, se mueve y
-            // se aleja suave. «perspective» lleva cada esquina de lo que se ve a la esquina del video, cuadro por cuadro.
+            // se aleja suave. «zoompan» toma, cuadro por cuadro, lo que ve la cámara (con el video al doble, para que no tiemble).
             if (Marks.Any(q => q.Kind == VideoMarkKind.Zoom && q.To > a && q.From < b))
             {
                 var keys = CameraKeys();
                 double vw = Math.Max(1, VideoSize.Width), vh = Math.Max(1, VideoSize.Height);
                 string T = $"(in/30+{ci(a)})";
-                string X0 = CameraExpr(keys, r => r.X / vw, T), Y0 = CameraExpr(keys, r => r.Y / vh, T);
-                string X1 = CameraExpr(keys, r => r.Right / vw, T), Y1 = CameraExpr(keys, r => r.Bottom / vh, T);
+                string FX = CameraExpr(keys, r => r.X / vw, T), FY = CameraExpr(keys, r => r.Y / vh, T);
+                string FW = CameraExpr(keys, r => r.Width / vw, T);
                 zc++;
-                filter.Append($"[{last}]fps=30,perspective=x0='W*{X0}':y0='H*{Y0}':x1='W*{X1}':y1='H*{Y0}':x2='W*{X0}':y2='H*{Y1}':x3='W*{X1}':y3='H*{Y1}':sense=source:eval=frame[z{zc}];");
+                filter.Append($"[{last}]fps=30,scale=iw*2:ih*2:flags=bicubic,zoompan=z='1/({FW})':x='iw*({FX})':y='ih*({FY})':d=1:s={w}x{h}:fps=30,setsar=1[z{zc}];");
                 last = $"z{zc}";
             }
             foreach (var m in Marks.Where(q => q.Kind != VideoMarkKind.Zoom))
