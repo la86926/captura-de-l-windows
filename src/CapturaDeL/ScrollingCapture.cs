@@ -234,8 +234,9 @@ namespace CapturaDeL
         {
             if (auto && autoDir == dir) auto = false; else { auto = true; autoDir = dir; }
             stillWhileAuto = 0;
-            // Al activarlo empieza a bajar enseguida, aunque el mouse siga quieto (sobre la barra);
-            // en cuanto se mueve: dentro del área sigue, fuera se pausa.
+            // Al activarlo el puntero pasa al centro del área: la rueda solo mueve la ventana que está debajo del
+            // puntero (si se quedara sobre la barra, no bajaría la página). Luego: dentro sigue, fuera se pausa.
+            if (auto && !PointerInside) Native.SetCursorPos(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
             startMouse = Native.CursorPhysical();
             mouseMovedSinceStart = false;
             wheelCarry = 0;

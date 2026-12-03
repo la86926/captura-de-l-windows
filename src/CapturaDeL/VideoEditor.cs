@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using System.Windows.Input;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace CapturaDeL
 {
@@ -26,7 +27,10 @@ namespace CapturaDeL
         VideoMarksTimeline timeline;
         StackPanel marksBar;
         TextBox markText;
-        TextBlock markTimes;
+        TextBlock markTimes, fadeLabel;
+        List<Button> animBtns = new List<Button>();
+        Slider fadeSlider;
+        bool syncingMarks;
         Button annotateBtn, marksPlayBtn;
 
         public static void Open(string file)
@@ -73,6 +77,9 @@ namespace CapturaDeL
             endS = UI.Slider(0, 1, 1, v => { if (v < startS.Value + 0.1) endS.Value = startS.Value + 0.1; UpdateTimes(); }, double.NaN);
             endS.HorizontalAlignment = HorizontalAlignment.Stretch;
             Grid.SetColumn(endS, 3); trimRow.Children.Add(endS);
+            // Al recortar se apaga «Anotar»: así no se dibuja nada por accidente.
+            startS.PreviewMouseLeftButtonDown += (s, e) => { if (marks != null && marks.Editing) ToggleAnnotate(); };
+            endS.PreviewMouseLeftButtonDown += (s, e) => { if (marks != null && marks.Editing) ToggleAnnotate(); };
             bottom.Children.Add(trimRow);
 
             var actions = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
@@ -101,6 +108,7 @@ namespace CapturaDeL
             bottom.Children.Add(actions);
             root.Children.Add(bottom);
             marks.TogglePlay = TogglePlay;
+            marks.OpenEditor = m => OpenOverlayEditor(m);
             marksLayer = new VideoMarksLayer(marks);
             marksLayer.EditText += () => Dispatcher.BeginInvoke(new Action(() => { markText?.Focus(); markText?.SelectAll(); }));
             var stage = new Grid();
@@ -208,6 +216,10 @@ namespace CapturaDeL
                 kindBtns.Add(b);
                 row.Children.Add(b);
             }
+            // Todas las herramientas del editor de imágenes (imágenes, sellos, fórmulas, formas…).
+            var more = UI.Btn("Más herramientas", () => OpenOverlayEditor(null), "Pill", "pencil");
+            more.Margin = new Thickness(4, 0, 0, 0);
+            row.Children.Add(more);
             row.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(6, 4, 8, 4) });
             foreach (var h in VideoMarksModel.Colors)
             {
@@ -228,6 +240,41 @@ namespace CapturaDeL
             del.Margin = new Thickness(6, 0, 0, 0);
             row.Children.Add(del);
             sp.Children.Add(row);
+            // Entrada y salida (de la marca elegida, y de las que se hagan después).
+            var animRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+            var al = UI.Text("Entrada y salida", 12, FontWeights.Medium, Theme.TextSoft);
+            al.VerticalAlignment = VerticalAlignment.Center; al.Margin = new Thickness(0, 0, 10, 0);
+            animRow.Children.Add(al);
+            foreach (var (an, title) in new[] { (VideoMarkAnim.None, "Sin efecto"), (VideoMarkAnim.Fade, "Desvanecer"), (VideoMarkAnim.Rise, "Subir suave") })
+            {
+                var ab = UI.Btn(title, () =>
+                {
+                    marks.Anim = an;
+                    var m = marks.SelectedMark;
+                    if (m != null) m.Anim = an;
+                    marks.Notify();
+                }, "Pill");
+                ab.Tag = an;
+                ab.Margin = new Thickness(0, 0, 4, 0);
+                animBtns.Add(ab);
+                animRow.Children.Add(ab);
+            }
+            fadeSlider = UI.Slider(0.1, 1.5, marks.FadeSeconds, v =>
+            {
+                if (syncingMarks) return;
+                marks.FadeSeconds = v;
+                var m = marks.SelectedMark;
+                if (m != null) m.Fade = v;
+                if (fadeLabel != null) fadeLabel.Text = v.ToString("0.0", CultureInfo.InvariantCulture) + " s";
+                marksLayer?.InvalidateVisual();
+            }, 140);
+            fadeSlider.Margin = new Thickness(10, 0, 6, 0);
+            fadeSlider.VerticalAlignment = VerticalAlignment.Center;
+            animRow.Children.Add(fadeSlider);
+            fadeLabel = UI.Text(marks.FadeSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s", 11.5, null, Theme.TextSoft);
+            fadeLabel.VerticalAlignment = VerticalAlignment.Center;
+            animRow.Children.Add(fadeLabel);
+            sp.Children.Add(animRow);
             timeline = new VideoMarksTimeline(marks, Seek);
             sp.Children.Add(timeline);
             return sp;
@@ -240,6 +287,59 @@ namespace CapturaDeL
             markText.Visibility = m != null && m.Kind == VideoMarkKind.Text ? Visibility.Visible : Visibility.Collapsed;
             if (m != null && m.Kind == VideoMarkKind.Text && markText.Text != m.Text) markText.Text = m.Text;
             markTimes.Text = m == null ? "" : $"{m.From.ToString("0.0", CultureInfo.InvariantCulture)} s – {m.To.ToString("0.0", CultureInfo.InvariantCulture)} s";
+            var an = m?.Anim ?? marks.Anim;
+            foreach (var ab in animBtns) ab.Background = (VideoMarkAnim)ab.Tag == an ? Theme.AccentSoft : null;
+            foreach (var ab in animBtns) if ((VideoMarkAnim)ab.Tag != an) ab.ClearValue(BackgroundProperty);
+            if (fadeSlider != null)
+            {
+                double fv = m?.Fade ?? marks.FadeSeconds;
+                syncingMarks = true; fadeSlider.Value = fv; syncingMarks = false;
+                fadeSlider.IsEnabled = an != VideoMarkAnim.None;
+                fadeLabel.Text = fv.ToString("0.0", CultureInfo.InvariantCulture) + " s";
+            }
+        }
+
+        /// <summary>Más herramientas: el editor de imágenes sobre el fotograma actual; lo dibujado entra al video como una marca.</summary>
+        async void OpenOverlayEditor(VideoMark existing)
+        {
+            if (playing) TogglePlay();
+            double t = existing?.From ?? marks.Current;
+            var tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Captura de L", "fotograma-" + Guid.NewGuid().ToString("N") + ".png");
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(tmp));
+            var r = await FFmpeg.RunAsync($"-hide_banner -y -ss {t.ToString("0.###", CultureInfo.InvariantCulture)} -i \"{path}\" -frames:v 1 \"{tmp}\"");
+            if (r.code != 0 || !File.Exists(tmp)) { HUD.Toast("No se pudo tomar el fotograma", "close"); return; }
+            var frame = Imaging.Load(tmp);
+            try { File.Delete(tmp); } catch { }
+            if (frame == null) { HUD.Toast("No se pudo tomar el fotograma", "close"); return; }
+            // Si ya se había movido, lo dibujado vuelve a su lugar real para editarlo.
+            var anns = (existing?.LayerAnnotations ?? new List<Annotation>()).Select(x => x.Clone()).ToList();
+            if (existing != null) foreach (var x in anns) x.Move(existing.Start.X, existing.Start.Y);
+            EditorWindow.OpenOverlay(frame, anns, em =>
+            {
+                var drawn = em.Annotations.Where(x => !x.Hidden).ToList();
+                if (drawn.Count == 0)
+                {
+                    if (existing != null) { marks.Selected = existing.Id; marks.DeleteSelected(); }
+                    return;
+                }
+                var overlay = em.RenderOverlay();
+                var box = drawn[0].Bounds();
+                foreach (var x in drawn) box.Union(x.Bounds());
+                box.Inflate(40, 40);
+                box.Intersect(new Rect(0, 0, overlay.PixelWidth, overlay.PixelHeight));
+                if (existing != null)
+                {
+                    existing.Layer = overlay; existing.LayerBox = box; existing.LayerAnnotations = drawn; existing.Start = new Point(0, 0); existing.End = new Point(0, 0);
+                    marks.Notify();
+                }
+                else
+                {
+                    marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Color = marks.Color, From = t, To = Math.Min(marks.Duration, t + 3), Anim = marks.Anim, Fade = marks.FadeSeconds,
+                        Layer = overlay, LayerBox = box, LayerAnnotations = drawn });
+                }
+                if (!marks.Editing) ToggleAnnotate();
+                Activate();
+            });
         }
 
         async void Export(string fmt, bool copy)

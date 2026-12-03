@@ -211,8 +211,19 @@ namespace CapturaDeL
                     Add("check", "Empezar (Enter)", () => Confirm(SelectionIntent.Standard), true);
                     break;
                 case SelectionMode.Record:
-                    Add("record", "Grabar (Enter)", () => Confirm(SelectionIntent.Standard), true);
-                    break;
+                    {
+                        // Cuenta regresiva de 3 s: se apaga o se prende aquí y se recuerda.
+                        bool on = Settings.Current.RecordCountdown;
+                        var cd = new Button { Style = Theme.Style("Pill"), Margin = new Thickness(3, 0, 3, 0), Padding = new Thickness(10, 6, 10, 6), Background = on ? Theme.AccentSoft : null };
+                        var inner = new StackPanel { Orientation = Orientation.Horizontal };
+                        inner.Children.Add(Icons.Make("timer", 15, on ? Theme.Accent : Theme.TextSoft));
+                        inner.Children.Add(new TextBlock { Text = on ? "Cuenta regresiva" : "Sin cuenta regresiva", Margin = new Thickness(6, 0, 0, 0), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = on ? Theme.Accent : Theme.TextSoft });
+                        cd.Content = inner;
+                        cd.Click += (s, e) => { Settings.Current.RecordCountdown = !Settings.Current.RecordCountdown; Settings.Save(); BuildBar(); PlaceBar(); };
+                        sp.Children.Add(cd);
+                        Add("record", "Grabar (Enter)", () => Confirm(SelectionIntent.Standard), true);
+                        break;
+                    }
                 default:
                     Add("check", "Listo (Enter)", () => Confirm(SelectionIntent.Standard), true);
                     break;

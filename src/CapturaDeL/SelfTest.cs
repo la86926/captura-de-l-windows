@@ -621,6 +621,16 @@ namespace CapturaDeL
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Arrow, Start = new Point(400, 100), End = new Point(200, 250), Color = Colors.Red, From = 0.5, To = 1.5 });
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Text, Start = new Point(40, 40), Text = "Mira aquí", Color = Colors.Blue, From = 0, To = 2 });
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Zoom, Start = new Point(100, 80), End = new Point(300, 200), From = 1, To = 1.8 });
+                    vm.Marks[1].Anim = VideoMarkAnim.Rise;
+                    // Dibujo hecho con el editor de imágenes (todas sus herramientas) como capa del video.
+                    var em = new EditorModel(Imaging.Render(new DrawingVisual(), 640, 360), 1);
+                    em.Annotations.Add(new Annotation { Tool = Tool.Star, Start = new Point(500, 250), End = new Point(580, 330), Color = Colors.Orange });
+                    var ov = em.RenderOverlay();
+                    Check(ov.PixelWidth == 640 && ov.PixelHeight == 360, "capa del editor de imágenes para el video");
+                    vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Layer = ov, LayerBox = new Rect(460, 210, 160, 140), From = 0.2, To = 1.6, Anim = VideoMarkAnim.Fade, Fade = 0.5 });
+                    var ap = vm.Appearance(vm.Marks[0], 0.6);
+                    var mid = vm.Appearance(vm.Marks[0], 1.0);
+                    Check(ap.alpha > 0 && ap.alpha < 1 && mid.alpha == 1, "las anotaciones entran y salen suave");
                     var tm = vm.Marks[1];
                     vm.DragHandle(tm, tm.Copy(), 0, new Point(tm.Start.X + 420, tm.Start.Y));
                     Check(tm.Size > 1.5, "el texto del video se agranda por su esquina");

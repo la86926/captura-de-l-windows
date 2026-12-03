@@ -57,10 +57,31 @@ namespace CapturaDeL
             return w;
         }
 
-        EditorWindow(BitmapSource img, double scale, bool cardOnClose)
+        /// <summary>Abre el editor sobre un fotograma del video; «Poner en el video» devuelve lo dibujado.</summary>
+        public static EditorWindow OpenOverlay(BitmapSource frame, List<Annotation> anns, Action<EditorModel> done)
         {
+            var w = new EditorWindow(frame, 1, false, done);
+            foreach (var a in anns) w.M.Annotations.Add(a);
+            w.Title = "Anotar sobre el video — Captura de L";
+            Open_.Add(w);
+            w.Closed += (s, e) => { Open_.Remove(w); if (Open_.Count == 0) Backgrounds.PurgeCaches(); };
+            w.Show();
+            w.Activate();
+            w.M.Notify();
+            return w;
+        }
+
+        /// <summary>Editor abierto desde el editor de video: «Poner en el video» entrega lo dibujado (no guarda archivo).</summary>
+        Action<EditorModel> overlayDone;
+        bool OverlayMode => overlayDone != null || overlayFinished;
+        bool overlayFinished;
+
+        EditorWindow(BitmapSource img, double scale, bool cardOnClose, Action<EditorModel> overlay = null)
+        {
+            overlayDone = overlay;
             this.cardOnClose = cardOnClose;
             M = new EditorModel(img, scale);
+            if (overlay != null) M.BgKind = BGKind.None;
             Title = "Anotar — Captura de L";
             Icon = AppInfo.IconImage;
             Background = Brushes.White;
@@ -363,8 +384,8 @@ namespace CapturaDeL
             right.Children.Add(redoBtn);
             var saveAs = UI.Btn("Guardar como…", () => Save(true));
             saveAs.Margin = new Thickness(8, 0, 0, 0);
-            right.Children.Add(saveAs);
-            var done = UI.Btn("Listo", Done, "Primary");
+            if (!OverlayMode) right.Children.Add(saveAs);
+            var done = UI.Btn(OverlayMode ? "Poner en el video" : "Listo", Done, "Primary");
             done.Margin = new Thickness(8, 0, 0, 0);
             done.MinWidth = 70;
             right.Children.Add(done);
@@ -1906,6 +1927,7 @@ namespace CapturaDeL
         /// <summary>Ctrl+S: guarda y cierra el editor por completo, sin tarjeta de acceso rápido.</summary>
         void SaveAndClose()
         {
+            if (OverlayMode) { Done(); return; }
             if (!Save(false)) return;
             var c = QuickAccess.Shared.Cards.FirstOrDefault(x => x.Editor == this);
             if (c != null) { c.Editor = null; c.CloseCard(); }
@@ -1967,6 +1989,18 @@ namespace CapturaDeL
         /// <summary>Listo: guarda en tu carpeta y cierra.</summary>
         void Done()
         {
+            if (overlayDone != null)
+            {
+                // Anotando sobre un video: lo dibujado vuelve al editor de video.
+                canvas.CommitText();
+                var f = overlayDone;
+                overlayDone = null;
+                overlayFinished = true;
+                f(M);
+                Discard();
+                return;
+            }
+            if (OverlayMode) return;
             if (!Save(false)) return;
             Park(true);
         }
@@ -1974,6 +2008,8 @@ namespace CapturaDeL
         /// <summary>Esconde el editor sin perder lo editado. Con card: deja su tarjeta de acceso rápido.</summary>
         public void Park(bool card)
         {
+            // Anotando sobre un video no hay tarjetas: se cierra (sin poner nada en el video).
+            if (OverlayMode) { Discard(); return; }
             canvas.CommitText();
             QuickPalette.CloseCurrent();
             var img = M.Export();

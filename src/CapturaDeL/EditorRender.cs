@@ -749,7 +749,7 @@ namespace CapturaDeL
         // ---------- Números ----------
 
         /// <summary>Paso a paso: una flecha suave de cada número al siguiente (por debajo de los números).</summary>
-        static void CounterLinks(DrawingContext dc, EditorModel m)
+        public static void CounterLinks(DrawingContext dc, EditorModel m)
         {
             var list = m.Annotations.Where(a => a.Tool == Tool.Counter && !a.Hidden).OrderBy(a => a.Number).ToList();
             for (int k = 1; k < list.Count; k++)

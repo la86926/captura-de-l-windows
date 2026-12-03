@@ -874,6 +874,24 @@ namespace CapturaDeL
             Changed?.Invoke();
         }
 
+        /// <summary>Solo lo dibujado (sin la captura de fondo), del tamaño de la imagen y en sus coordenadas.</summary>
+        public BitmapSource RenderOverlay()
+        {
+            int w = Image.PixelWidth, h = Image.PixelHeight;
+            var root = new ContainerVisual();
+            if (CounterArrows)
+            {
+                var links = new DrawingVisual();
+                using (var dc = links.RenderOpen()) EditorRender.CounterLinks(dc, this);
+                root.Children.Add(links);
+            }
+            foreach (var a in Annotations) if (!a.Hidden) root.Children.Add(EditorRender.AnnotationVisual(a, this, true));
+            var rt = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            rt.Render(root);
+            rt.Freeze();
+            return rt;
+        }
+
         /// <summary>Copia el código de un color (p. ej. «#FF2D2D»).</summary>
         public void CopyHex(Color c)
         {

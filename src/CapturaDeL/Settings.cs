@@ -135,6 +135,9 @@ namespace CapturaDeL
         public bool RecordKeys { get; set; } = false;
         public bool RecordWebcam { get; set; } = false;
         public bool RecordCountdown { get; set; } = true;
+        /// <summary>Anotaciones del video: cómo entran y salen (None, Fade, Rise) y cuánto tarda (s).</summary>
+        public string VideoMarkAnim { get; set; } = "Fade";
+        public double VideoMarkFade { get; set; } = 0.4;
         public int GifFps { get; set; } = 15;
         public int GifMaxWidth { get; set; } = 1000;
 

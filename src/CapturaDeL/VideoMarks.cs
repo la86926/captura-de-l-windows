@@ -14,7 +14,10 @@ namespace CapturaDeL
 {
     // ---------- Anotaciones en el video (flechas, rectángulos y textos que aparecen entre dos segundos) ----------
 
-    public enum VideoMarkKind { Arrow, Rect, Text, Zoom }
+    public enum VideoMarkKind { Arrow, Rect, Text, Zoom, Layer }
+
+    /// <summary>Cómo entra y sale una marca: de golpe, desvaneciéndose o subiendo suave.</summary>
+    public enum VideoMarkAnim { None, Fade, Rise }
 
     public class VideoMark
     {
@@ -25,6 +28,11 @@ namespace CapturaDeL
         public Color Color;
         public double From, To;           // segundos
         public double Size = 1;           // texto: tamaño (1 = el normal)
+        public VideoMarkAnim Anim = VideoMarkAnim.Fade;
+        public double Fade = 0.4;         // segundos de la entrada y de la salida
+        public BitmapSource Layer;        // dibujo hecho en el editor de imágenes (del tamaño del video)
+        public Rect LayerBox;
+        public List<Annotation> LayerAnnotations = new List<Annotation>();
         public VideoMark Copy() => (VideoMark)MemberwiseClone();
     }
 
@@ -38,6 +46,34 @@ namespace CapturaDeL
         public double Current, Duration = 1;
         public bool Playing;
         public Action TogglePlay = () => { };
+        /// <summary>Abre el editor de imágenes sobre el fotograma (null = dibujo nuevo; si no, ese dibujo para cambiarlo).</summary>
+        public Action<VideoMark> OpenEditor = _ => { };
+
+        /// <summary>Entrada y salida de las marcas nuevas (se recuerdan).</summary>
+        public VideoMarkAnim Anim
+        {
+            get => Enum.TryParse(Settings.Current.VideoMarkAnim, out VideoMarkAnim a) ? a : VideoMarkAnim.Fade;
+            set { Settings.Current.VideoMarkAnim = value.ToString(); Settings.Save(); }
+        }
+        public double FadeSeconds
+        {
+            get => Settings.Current.VideoMarkFade <= 0 ? 0.4 : Settings.Current.VideoMarkFade;
+            set { Settings.Current.VideoMarkFade = value; Settings.Save(); }
+        }
+
+        /// <summary>Cuánto se ve (0…1) y cuánto baja (0…1 del recorrido) en el tiempo t, según su entrada y salida.</summary>
+        public (double alpha, double lift) Appearance(VideoMark m, double t)
+        {
+            if (t < m.From - 0.001 || t > m.To + 0.001) return (0, 0);
+            if (m.Anim == VideoMarkAnim.None) return (1, 0);
+            double f = Math.Max(0.01, Math.Min(m.Fade, (m.To - m.From) / 2));
+            double k = Math.Min(1, Math.Max(0, Math.Min((t - m.From) / f, (m.To - t) / f)));
+            double e = k * k * (3 - 2 * k);
+            return (e, m.Anim == VideoMarkAnim.Rise ? 1 - e : 0);
+        }
+
+        /// <summary>Distancia que sube al entrar (y baja al salir) con «Subir suave».</summary>
+        public double RiseDistance => VideoSize.Height * 0.03;
         public Size VideoSize = new Size(1920, 1080);
         public event Action Changed;
 
@@ -97,6 +133,7 @@ namespace CapturaDeL
         {
             switch (m.Kind)
             {
+                case VideoMarkKind.Layer: return new List<Point>();
                 case VideoMarkKind.Arrow: return new List<Point> { m.Start, m.End };
                 case VideoMarkKind.Text: { var b = Box(m); return new List<Point> { b.BottomRight }; }
                 default:
@@ -112,6 +149,7 @@ namespace CapturaDeL
         {
             switch (orig.Kind)
             {
+                case VideoMarkKind.Layer: break;
                 case VideoMarkKind.Arrow:
                     if (i == 0) m.Start = p; else m.End = p;
                     break;
@@ -140,6 +178,7 @@ namespace CapturaDeL
             var a = AnnotationOf(m);
             if (m.Kind == VideoMarkKind.Text) return new Rect(m.Start, EditorRender.TextSize(a));
             if (m.Kind == VideoMarkKind.Zoom) return ZoomRect(m);
+            if (m.Kind == VideoMarkKind.Layer) { var lb = m.LayerBox; lb.Offset(m.Start.X, m.Start.Y); return lb; }
             var r = a.Rect; r.Inflate(LineWidth * 3, LineWidth * 3);
             return r;
         }
@@ -158,6 +197,12 @@ namespace CapturaDeL
 
         public void Draw(DrawingContext dc, VideoMark m)
         {
+            if (m.Kind == VideoMarkKind.Layer)
+            {
+                // Lo dibujado en el editor de imágenes.
+                if (m.Layer != null) dc.DrawImage(m.Layer, new Rect(m.Start.X, m.Start.Y, m.Layer.PixelWidth, m.Layer.PixelHeight));
+                return;
+            }
             if (m.Kind != VideoMarkKind.Zoom) { EditorRender.Draw(dc, AnnotationOf(m), null); return; }
             // En el editor solo se ve el marco de lo que se ampliará (en el video exportado se acerca de verdad).
             var r = ZoomRect(m);
@@ -169,6 +214,18 @@ namespace CapturaDeL
         }
 
         /// <summary>Imagen transparente del tamaño del video con una marca (para ponerla encima al exportar).</summary>
+        /// <summary>Dibuja la marca como se ve en el instante t (con su entrada y salida).</summary>
+        public void DrawAnimated(DrawingContext dc, VideoMark m, double t)
+        {
+            if (m.Kind == VideoMarkKind.Zoom) { Draw(dc, m); return; }
+            var (alpha, lift) = Appearance(m, t);
+            if (alpha <= 0.001) return;
+            dc.PushOpacity(alpha);
+            dc.PushTransform(new TranslateTransform(0, lift * RiseDistance));
+            Draw(dc, m);
+            dc.Pop(); dc.Pop();
+        }
+
         public BitmapSource Frame(VideoMark m, int w, int h)
         {
             var dv = new DrawingVisual();
@@ -217,9 +274,26 @@ namespace CapturaDeL
                 string png = Path.Combine(tmp, $"m{k}.png");
                 Imaging.Save(Frame(m, w, h), png);
                 k++;
-                inputs.Append($" -i \"{png}\"");
                 string outLabel = $"v{k}";
-                filter.Append($"[{last}][{k}:v]overlay=0:0:enable='between(t,{ci(f)},{ci(t)})'[{outLabel}];");
+                if (m.Anim == VideoMarkAnim.None)
+                {
+                    inputs.Append($" -i \"{png}\"");
+                    filter.Append($"[{last}][{k}:v]overlay=0:0:enable='between(t,{ci(f)},{ci(t)})'[{outLabel}];");
+                }
+                else
+                {
+                    // Entrada y salida suaves: la imagen se repite como video y se desvanece (y sube) a su tiempo.
+                    double fd = Math.Max(0.01, Math.Min(m.Fade, (t - f) / 2));
+                    inputs.Append($" -loop 1 -framerate 30 -t {ci(b - a)} -i \"{png}\"");
+                    filter.Append($"[{k}:v]format=rgba,fade=t=in:st={ci(f)}:d={ci(fd)}:alpha=1,fade=t=out:st={ci(t - fd)}:d={ci(fd)}:alpha=1[mk{k}];");
+                    string y = "0";
+                    if (m.Anim == VideoMarkAnim.Rise)
+                    {
+                        string d = ci(RiseDistance);
+                        y = $"if(lt(t\\,{ci(f + fd)})\\,(1-(t-{ci(f)})/{ci(fd)})*{d}\\,if(gt(t\\,{ci(t - fd)})\\,(t-{ci(t - fd)})/{ci(fd)}*{d}\\,0))";
+                    }
+                    filter.Append($"[{last}][mk{k}]overlay=x=0:y={y}:enable='between(t,{ci(f)},{ci(t)})'[{outLabel}];");
+                }
                 last = outLabel;
             }
             string audio = mute ? "-an" : "-c:a aac -b:a 160k";
@@ -276,7 +350,7 @@ namespace CapturaDeL
             dc.PushClip(new RectangleGeometry(r));
             dc.PushTransform(new TranslateTransform(r.X, r.Y));
             dc.PushTransform(new ScaleTransform(K, K));
-            foreach (var m in model.Marks) if (model.Visible(m)) model.Draw(dc, m);
+            foreach (var m in model.Marks) if (model.Visible(m)) model.DrawAnimated(dc, m, model.Current);
             var s = model.SelectedMark;
             if (model.Editing && s != null && model.Visible(s))
             {
@@ -306,10 +380,11 @@ namespace CapturaDeL
                 model.Selected = hit.Id;
                 moving = hit; moveS = hit.Start; moveE = hit.End;
                 if (e.ClickCount == 2 && hit.Kind == VideoMarkKind.Text) EditText?.Invoke();
+                if (e.ClickCount == 2 && hit.Kind == VideoMarkKind.Layer) { moving = null; dragStart = null; model.OpenEditor(hit); e.Handled = true; return; }
             }
             else
             {
-                var mark = new VideoMark { Kind = model.Kind, Start = p, End = p, Color = model.Color, From = model.Current, To = Math.Min(model.Duration, model.Current + 3) };
+                var mark = new VideoMark { Kind = model.Kind, Start = p, End = p, Color = model.Color, From = model.Current, To = Math.Min(model.Duration, model.Current + 3), Anim = model.Anim, Fade = model.FadeSeconds };
                 if (model.Kind == VideoMarkKind.Text) { model.Add(mark); EditText?.Invoke(); }
                 else { model.Marks.Add(mark); model.Selected = mark.Id; creating = mark; }
             }
