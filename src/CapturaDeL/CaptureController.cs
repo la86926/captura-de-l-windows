@@ -44,8 +44,7 @@ namespace CapturaDeL
                 case HotkeyAction.Previous: Previous(); break;
                 case HotkeyAction.Timer: Timer(); break;
                 case HotkeyAction.Scrolling:
-                    // Con la captura en marcha, el mismo atajo prende o apaga «Auto» (Enter termina).
-                    if (ScrollingCapture.Shared.Active) ScrollingCapture.Shared.ToggleAuto(); else ScrollingCapture.Shared.Start();
+                    if (ScrollingCapture.Shared.Active) ScrollingCapture.Shared.Finish(); else ScrollingCapture.Shared.Start();
                     break;
                 case HotkeyAction.Ocr: OcrShot(); break;
                 case HotkeyAction.RecordVideo: RecordingController.Shared.Start(false); break;

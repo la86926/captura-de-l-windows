@@ -69,9 +69,10 @@ namespace CapturaDeL
             times.Margin = new Thickness(8, 0, 0, 0);
             tl.Children.Add(times);
             var tr = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            cutBtn = UI.Btn("Cortar", () => ToggleTool(TimelineTool.Cut), "Pill", "scissors");
-            UI.Tip(cutBtn, "Cortar (Ctrl+T)");
+            cutBtn = UI.Btn("Cortar", CutAtPlayhead, "Pill", "scissors");
+            UI.Tip(cutBtn, "Cortar en el cabezal (Ctrl+T)");
             trimBtn = UI.Btn("Recortar", () => ToggleTool(TimelineTool.Trim), "Pill", "trimtool");
+            UI.Tip(trimBtn, "Recortar (Ctrl+C)");
             trimBtn.Margin = new Thickness(6, 0, 0, 0);
             magnetBtn = UI.Btn("Imán", () => { cut.Magnet = !cut.Magnet; SyncTools(); }, "Pill", "magnet");
             magnetBtn.Margin = new Thickness(6, 0, 0, 0);
@@ -193,7 +194,8 @@ namespace CapturaDeL
             if (mods == ModifierKeys.Control)
             {
                 if (key == Key.W) { Close(); e.Handled = true; return; }
-                if (key == Key.T) { ToggleTool(TimelineTool.Cut); e.Handled = true; return; }
+                if (key == Key.T) { CutAtPlayhead(); e.Handled = true; return; }
+                if (key == Key.C && !typing) { TrimAtPlayhead(); e.Handled = true; return; }
                 if (key == Key.Z && !typing) { cut.Undo(); e.Handled = true; return; }
                 return;
             }
@@ -207,6 +209,23 @@ namespace CapturaDeL
             if (typing || mods != ModifierKeys.None) return;
             if (key == Key.Space) { TogglePlay(); e.Handled = true; }
             else if (key == Key.Delete || key == Key.Back) { if (marks.Selected != null) marks.DeleteSelected(); else cut.DeleteSelected(); Refresh(); e.Handled = true; }
+        }
+
+        /// <summary>Ctrl+T o las tijeras: corta el video justo en el cabezal.</summary>
+        void CutAtPlayhead()
+        {
+            double t = marks.Current;
+            if (cut.Cut(t)) timeline.Flash(t); else System.Media.SystemSounds.Beep.Play();
+            Refresh();
+        }
+
+        /// <summary>Ctrl+C: recorta en el cabezal (se quita la parte entre el cabezal y el borde más cercano del trozo).</summary>
+        void TrimAtPlayhead()
+        {
+            var t = cut.Trim(marks.Current);
+            if (t == null) { System.Media.SystemSounds.Beep.Play(); return; }
+            Seek(t.Value);
+            timeline.Flash(t.Value);
         }
 
         /// <summary>Esc: apaga la herramienta (de anotar y de la línea de tiempo) y quita la selección.</summary>
@@ -236,7 +255,6 @@ namespace CapturaDeL
         void SyncTools()
         {
             void On(Button b, bool on) { if (b == null) return; if (on) b.Background = Theme.AccentSoft; else b.ClearValue(BackgroundProperty); }
-            On(cutBtn, cut.Tool == TimelineTool.Cut);
             On(trimBtn, cut.Tool == TimelineTool.Trim);
             On(magnetBtn, cut.Magnet);
             On(annotateBtn, marks.Editing);
@@ -257,13 +275,16 @@ namespace CapturaDeL
         /// <summary>Vista previa del zoom: entre sus dos tiempos se ve ampliado de verdad (como saldrá al exportar).</summary>
         void UpdateZoom()
         {
-            var z = marks.Marks.LastOrDefault(m => m.Kind == VideoMarkKind.Zoom && marks.Visible(m) && !(marks.Editing && (marks.Selected == m.Id || marks.Kind == VideoMarkKind.Zoom)));
-            marks.ZoomPreviewing = z?.Id;
+            // La cámara se acerca, se mueve y se aleja suave; mientras se ajusta un zoom se ve su marco.
+            bool editingZoom = marks.Editing && marks.Kind == VideoMarkKind.Zoom;
+            Guid? skip = marks.Editing ? marks.Selected : null;
+            var z = marks.Marks.LastOrDefault(m => m.Kind == VideoMarkKind.Zoom && marks.Visible(m) && m.Id != skip);
+            marks.ZoomPreviewing = editingZoom ? null : z?.Id;
             double W = player.ActualWidth, H = player.ActualHeight, vw = marks.VideoSize.Width, vh = marks.VideoSize.Height;
-            if (z == null || W <= 0 || H <= 0 || vw <= 0 || vh <= 0) { player.RenderTransform = Transform.Identity; player.Clip = null; return; }
+            var zr = editingZoom ? new Rect(0, 0, vw, vh) : marks.Camera(marks.Current, skip);
+            if (zr.Width >= vw - 0.5 || W <= 0 || H <= 0 || vw <= 0 || vh <= 0) { player.RenderTransform = Transform.Identity; player.Clip = null; return; }
             double k = Math.Min(W / vw, H / vh);
             var vr = new Rect((W - vw * k) / 2, (H - vh * k) / 2, vw * k, vh * k);
-            var zr = marks.ZoomRect(z);
             double sc = vw / Math.Max(1, zr.Width);
             var m2 = Matrix.Identity;
             m2.Translate(-(vr.X + zr.X * k), -(vr.Y + zr.Y * k));

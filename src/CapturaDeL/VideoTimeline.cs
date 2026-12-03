@@ -23,8 +23,8 @@ namespace CapturaDeL
         public VideoSegment Copy() => (VideoSegment)MemberwiseClone();
     }
 
-    /// <summary>Herramienta de la línea de tiempo: ninguna (elegir y mover), cortar o recortar.</summary>
-    public enum TimelineTool { None, Cut, Trim }
+    /// <summary>Herramienta de la línea de tiempo: ninguna (elegir y mover) o recortar (jalar los bordes).</summary>
+    public enum TimelineTool { None, Trim }
 
     /// <summary>Cortes del video: los trozos, el imán y deshacer.</summary>
     public class VideoCutModel
@@ -106,6 +106,34 @@ namespace CapturaDeL
             Selected = null;
             Commit();
             return true;
+        }
+
+        /// <summary>Recorta en el cabezal (Ctrl+C): el trozo pierde la parte entre su borde más cercano y el cabezal.
+        /// Devuelve dónde queda el cabezal (null si no se pudo).</summary>
+        public double? Trim(double t)
+        {
+            int i = SegmentAt(t);
+            if (i < 0) return null;
+            var s = Segments[i];
+            double k = t - s.Position;
+            if (k <= 0.05 || s.Length - k <= 0.05) return null;
+            Snapshot();
+            double r = t;
+            if (k < s.Length / 2)
+            {
+                // Más cerca del inicio: se quita el comienzo.
+                s.SrcStart += k;
+                if (Magnet) { Pack(); r = s.Position; } else s.Position = t;
+            }
+            else
+            {
+                // Más cerca del final: se quita el final.
+                s.SrcEnd = s.SrcStart + k;
+                if (Magnet) Pack();
+            }
+            Selected = null;
+            Commit();
+            return r;
         }
 
         public bool DeleteSelected()
@@ -207,7 +235,7 @@ namespace CapturaDeL
         VideoMark dragMark;
         int markPart;
         double markFrom, markTo;
-        double? hoverX, trimLineX;
+        double? trimLineX, flashT;
 
         public VideoTimelineView(VideoCutModel c, VideoMarksModel m)
         {
@@ -308,17 +336,35 @@ namespace CapturaDeL
             // Pista del video.
             dc.DrawRoundedRectangle(Theme.Brush(0x000000, 12), null, new Rect(Inset, TrackY, W, TrackH), 7, 7);
             dc.PushClip(new RectangleGeometry(new Rect(Inset, 0, W, ActualHeight)));
+            var durTf = new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
             foreach (var s in cut.Segments)
             {
-                var r = SegRect(s); r.Inflate(-1, 0);
+                // Cada trozo separado del siguiente, con su borde y sus asas de inicio y fin: se ve dónde empieza y termina.
+                var r = SegRect(s); r.Inflate(-2, 0);
                 if (r.Width <= 0 || r.Right < 0 || r.Left > ActualWidth) continue;
+                bool sel = cut.Selected == s.Id;
                 var geo = new RectangleGeometry(r, 6, 6);
                 dc.PushClip(geo);
                 dc.DrawRectangle(Theme.Brush(0x29292B), null, r);
                 DrawThumbs(dc, s, r);
+                if (r.Width > 14)
+                {
+                    var grip = sel ? (Brush)Theme.Accent : Theme.Brush(0xF7F7F7, 235);
+                    dc.DrawRectangle(grip, null, new Rect(r.Left, r.Top, 5, r.Height));
+                    dc.DrawRectangle(grip, null, new Rect(r.Right - 5, r.Top, 5, r.Height));
+                    var line = Theme.Brush(0x4D4D4D, 204);
+                    dc.DrawRectangle(line, null, new Rect(r.Left + 2, r.Top + r.Height / 2 - 7, 1, 14));
+                    dc.DrawRectangle(line, null, new Rect(r.Right - 3, r.Top + r.Height / 2 - 7, 1, 14));
+                }
+                if (r.Width > 70)
+                {
+                    var ft = new FormattedText(s.Length.ToString("0.0", CultureInfo.InvariantCulture) + " s", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, durTf, 9, Brushes.White, dpi);
+                    var pill = new Rect(r.Left + 9, r.Bottom - ft.Height - 6, ft.Width + 8, ft.Height + 2);
+                    dc.DrawRoundedRectangle(Theme.Brush(0x000000, 140), null, pill, 4, 4);
+                    dc.DrawText(ft, new Point(pill.Left + 4, pill.Top + 1));
+                }
                 dc.Pop();
-                bool sel = cut.Selected == s.Id;
-                dc.DrawRoundedRectangle(null, new Pen(sel ? Theme.Accent : Theme.Brush(0xFFFFFF, 90), sel ? 2.5 : 1), r, 6, 6);
+                dc.DrawRoundedRectangle(null, new Pen(sel ? Theme.Accent : Theme.Brush(0x000000, 140), sel ? 2.5 : 1.5), r, 6, 6);
             }
             // Anotaciones (cada una en su fila).
             for (int i = 0; i < marks.Marks.Count; i++)
@@ -329,10 +375,10 @@ namespace CapturaDeL
                 dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(sel ? 242 : 153), c.R, c.G, c.B)), sel ? new Pen(Theme.Brush(0x000000, 120), 1) : null, LaneRect(i, m), 4, 4);
             }
             dc.Pop();
-            // Línea larga de cortar o de recortar: se ve dónde va a quedar el corte.
-            double? lx = trimLineX ?? (cut.Tool == TimelineTool.Cut ? hoverX : null);
+            // Línea larga de recortar: se ve dónde va a quedar el corte.
+            double? lx = trimLineX ?? (flashT.HasValue ? X(flashT.Value) : (double?)null);
             if (lx.HasValue)
-                dc.DrawRectangle(cut.Tool == TimelineTool.Cut ? Theme.Brush(0xFF3B30) : Theme.Brush(0xFF9500), null, new Rect(lx.Value - 0.75, 0, 1.5, ActualHeight));
+                dc.DrawRectangle(Theme.Brush(0xFF9500), null, new Rect(lx.Value - 0.75, 0, 1.5, ActualHeight));
             // Cabezal: una línea notable que se toma desde cualquier punto (también encima de una anotación).
             double xp = X(marks.Current);
             if (xp >= Inset - 2 && xp <= ActualWidth - Inset + 2)
@@ -396,7 +442,17 @@ namespace CapturaDeL
             return null;
         }
 
-        bool OnPlayhead(Point p) => p.Y < RulerH || (Math.Abs(p.X - X(marks.Current)) <= 5 && cut.Tool != TimelineTool.Cut);
+        bool OnPlayhead(Point p) => p.Y < RulerH || Math.Abs(p.X - X(marks.Current)) <= 5;
+
+        /// <summary>La línea larga se ve un momento en t (después de cortar o recortar con el teclado).</summary>
+        public void Flash(double t)
+        {
+            flashT = t;
+            InvalidateVisual();
+            var tm = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+            tm.Tick += (s, e) => { tm.Stop(); if (flashT == t) { flashT = null; InvalidateVisual(); } };
+            tm.Start();
+        }
         bool OnTrack(Point p) => p.Y >= TrackY - 2 && p.Y <= TrackY + TrackH + 2;
 
         void SeekTo(double t)
@@ -417,13 +473,6 @@ namespace CapturaDeL
             if (OnPlayhead(p)) { drag = DragKind.Playhead; SeekTo(tp); return; }
             if (OnTrack(p))
             {
-                if (cut.Tool == TimelineTool.Cut)
-                {
-                    // Cerca del cabezal, corta justo en el cabezal.
-                    cut.Cut(Math.Abs(p.X - X(marks.Current)) <= 6 ? marks.Current : tp);
-                    InvalidateVisual();
-                    return;
-                }
                 if (cut.Tool == TimelineTool.Trim)
                 {
                     var es = Edge(p, out bool left);
@@ -534,6 +583,17 @@ namespace CapturaDeL
                 case DragKind.Mark:
                 {
                     double dt = tp - downT, tot = Total;
+                    // Se pega a los bordes de las otras anotaciones y al cabezal (para encadenar zooms sin hueco).
+                    double snap = 8 / Pps;
+                    var targets = marks.Marks.Where(x => x != dragMark).SelectMany(x => new[] { x.From, x.To }).Concat(new[] { marks.Current }).ToList();
+                    double edgeT = markPart == 2 ? markTo + dt : markFrom + dt, endT = markTo + dt;
+                    double best = targets.OrderBy(v => Math.Abs(v - edgeT)).FirstOrDefault();
+                    if (targets.Count > 0 && Math.Abs(best - edgeT) < snap) dt += best - edgeT;
+                    else if (markPart == 0 && targets.Count > 0)
+                    {
+                        double b2 = targets.OrderBy(v => Math.Abs(v - endT)).First();
+                        if (Math.Abs(b2 - endT) < snap) dt += b2 - endT;
+                    }
                     if (markPart == 1) dragMark.From = Math.Max(0, Math.Min(markTo - 0.2, markFrom + dt));
                     else if (markPart == 2) dragMark.To = Math.Min(tot, Math.Max(markFrom + 0.2, markTo + dt));
                     else { double len = markTo - markFrom; double f = Math.Max(0, Math.Min(tot - len, markFrom + dt)); dragMark.From = f; dragMark.To = f + len; }
@@ -555,14 +615,8 @@ namespace CapturaDeL
 
         void Hover(Point p)
         {
-            hoverX = null;
             if (drag == DragKind.None) trimLineX = null;
-            if (cut.Tool == TimelineTool.Cut && p.Y >= RulerH)
-            {
-                hoverX = Math.Abs(p.X - X(marks.Current)) <= 6 ? X(marks.Current) : p.X;
-                Cursor = Cursors.Cross;
-            }
-            else if (OnPlayhead(p)) Cursor = Cursors.SizeWE;
+            if (OnPlayhead(p)) Cursor = Cursors.SizeWE;
             else if (cut.Tool == TimelineTool.Trim && OnTrack(p) && Edge(p, out bool left) is VideoSegment es)
             {
                 trimLineX = X(left ? es.Position : es.End);
@@ -576,7 +630,6 @@ namespace CapturaDeL
 
         protected override void OnMouseLeave(MouseEventArgs e)
         {
-            hoverX = null;
             if (drag == DragKind.None) trimLineX = null;
             InvalidateVisual();
         }

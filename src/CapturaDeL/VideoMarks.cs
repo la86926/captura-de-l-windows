@@ -120,6 +120,84 @@ namespace CapturaDeL
         static Rect RectOf(VideoMark m) => new Rect(m.Start, m.End);
 
         /// <summary>Zoom: el rectángulo con la proporción del video (lo que se verá en toda la pantalla).</summary>
+        // ---------- Cámara del zoom (se acerca, se mueve y se aleja suave) ----------
+
+        /// <summary>Puntos de la cámara: (segundo, lo que se ve). Un zoom entra suave desde lo que se veía (todo el video
+        /// o el zoom anterior si está pegado), se queda y sale suave al video completo; si el siguiente empieza justo
+        /// donde termina este, la cámara viaja de uno al otro sin alejarse.</summary>
+        public List<(double t, Rect r)> CameraKeys(Guid? skip = null)
+        {
+            var full = new Rect(0, 0, VideoSize.Width, VideoSize.Height);
+            var zs = Marks.Where(q => q.Kind == VideoMarkKind.Zoom && q.Id != skip).OrderBy(q => q.From).ToList();
+            var keys = new List<(double t, Rect r)> { (0, full) };
+            Rect cur = full;
+            double lastEnd = -1;
+            for (int i = 0; i < zs.Count; i++)
+            {
+                var z = zs[i];
+                var zr = ZoomRect(z);
+                double from = Math.Max(z.From, keys[keys.Count - 1].t);
+                double to = Math.Max(from + 0.02, z.To);
+                double f = z.Anim == VideoMarkAnim.None ? 0.001 : Math.Max(0.05, Math.Min(z.Fade, (to - from) / 2));
+                bool chainedIn = lastEnd >= 0 && z.From <= lastEnd + 0.05;
+                keys.Add((from, chainedIn ? cur : full));
+                keys.Add((from + f, zr));
+                if (i + 1 < zs.Count && zs[i + 1].From <= to + 0.05)
+                    keys.Add((Math.Max(from + f, Math.Min(to, zs[i + 1].From)), zr));   // se queda hasta que empieza el siguiente
+                else
+                {
+                    keys.Add((Math.Max(from + f, to - f), zr));
+                    keys.Add((to, full));
+                }
+                cur = zr; lastEnd = to;
+            }
+            return keys;
+        }
+
+        public static Rect Lerp(Rect a, Rect b, double k) =>
+            new Rect(a.X + (b.X - a.X) * k, a.Y + (b.Y - a.Y) * k, a.Width + (b.Width - a.Width) * k, a.Height + (b.Height - a.Height) * k);
+
+        /// <summary>Lo que muestra la cámara en el segundo t (todo el video si no hay zoom).</summary>
+        public Rect Camera(double t, Guid? skip = null)
+        {
+            var keys = CameraKeys(skip);
+            if (t <= keys[0].t) return keys[0].r;
+            for (int i = 1; i < keys.Count; i++)
+            {
+                if (t > keys[i].t) continue;
+                var (ta, ra) = keys[i - 1];
+                var (tb, rb) = keys[i];
+                double span = tb - ta;
+                if (span <= 0.0005) return rb;
+                double k = (t - ta) / span;
+                k = k * k * (3 - 2 * k);
+                return Lerp(ra, rb, k);
+            }
+            return keys[keys.Count - 1].r;
+        }
+
+        /// <summary>Expresión de FFmpeg con el valor de la cámara en el tiempo T (curva suave entre sus puntos).</summary>
+        string CameraExpr(List<(double t, Rect r)> keys, Func<Rect, double> get, string T)
+        {
+            string ci(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
+            string e = ci(get(keys[keys.Count - 1].r));
+            for (int i = keys.Count - 1; i >= 1; i--)
+            {
+                var (ta, ra) = keys[i - 1];
+                var (tb, rb) = keys[i];
+                double va = get(ra), vb = get(rb), span = tb - ta;
+                string seg;
+                if (Math.Abs(va - vb) < 1e-9 || span <= 0.0005) seg = ci(span <= 0.0005 ? vb : va);
+                else
+                {
+                    string K = $"clip(({T}-{ci(ta)})/{ci(span)},0,1)";
+                    seg = $"({ci(va)}+({ci(vb - va)})*{K}*{K}*(3-2*{K}))";
+                }
+                e = $"if(lt({T},{ci(tb)}),{seg},{e})";
+            }
+            return $"if(lt({T},{ci(keys[0].t)}),{ci(get(keys[0].r))},{e})";
+        }
+
         public Rect ZoomRect(VideoMark m)
         {
             var r = RectOf(m);
@@ -270,16 +348,17 @@ namespace CapturaDeL
             var filter = new StringBuilder();
             string last = "0:v";
             int k = 0, zc = 0;
-            // Zoom primero (las flechas y textos quedan encima, sin agrandarse).
-            foreach (var z in Marks.Where(q => q.Kind == VideoMarkKind.Zoom).OrderBy(q => q.From))
+            // Zoom primero (las flechas y textos quedan encima, sin agrandarse): la cámara se acerca, se mueve y
+            // se aleja suave. «perspective» lleva cada esquina de lo que se ve a la esquina del video, cuadro por cuadro.
+            if (Marks.Any(q => q.Kind == VideoMarkKind.Zoom && q.To > a && q.From < b))
             {
-                double f = Math.Max(0, z.From - a), t = Math.Min(b - a, z.To - a);
-                if (t <= f) continue;
-                var zr = ZoomRect(z);
-                int zw = Math.Max(2, (int)Math.Round(zr.Width) / 2 * 2), zh = Math.Max(2, (int)Math.Round(zr.Height) / 2 * 2);
-                int zx = Math.Max(0, Math.Min(w - zw, (int)Math.Round(zr.X))), zy = Math.Max(0, Math.Min(h - zh, (int)Math.Round(zr.Y)));
+                var keys = CameraKeys();
+                double vw = Math.Max(1, VideoSize.Width), vh = Math.Max(1, VideoSize.Height);
+                string T = $"(in/30+{ci(a)})";
+                string X0 = CameraExpr(keys, r => r.X / vw, T), Y0 = CameraExpr(keys, r => r.Y / vh, T);
+                string X1 = CameraExpr(keys, r => r.Right / vw, T), Y1 = CameraExpr(keys, r => r.Bottom / vh, T);
                 zc++;
-                filter.Append($"[{last}]split[za{zc}][zb{zc}];[zb{zc}]crop={zw}:{zh}:{zx}:{zy},scale={w}:{h},setsar=1[zc{zc}];[za{zc}][zc{zc}]overlay=0:0:enable='between(t,{ci(f)},{ci(t)})'[z{zc}];");
+                filter.Append($"[{last}]fps=30,perspective=x0='W*{X0}':y0='H*{Y0}':x1='W*{X1}':y1='H*{Y0}':x2='W*{X0}':y2='H*{Y1}':x3='W*{X1}':y3='H*{Y1}':sense=source:eval=frame[z{zc}];");
                 last = $"z{zc}";
             }
             foreach (var m in Marks.Where(q => q.Kind != VideoMarkKind.Zoom))

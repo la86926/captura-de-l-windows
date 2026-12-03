@@ -649,6 +649,16 @@ namespace CapturaDeL
                     cm.DeleteSelected();
                     Check(cm.Segments.Count == 1 && Math.Abs(cm.Total - 1.0) < 0.01 && cm.Segments[0].Position == 0, "con imán, al borrar un trozo se pegan");
                     Check(cm.Undo() && cm.Segments.Count == 2, "deshacer el corte");
+                    var tr = cm.Trim(0.3);
+                    Check(tr.HasValue && Math.Abs(cm.Segments[0].SrcStart - 0.3) < 0.01, "recortar en el cabezal (Ctrl+C)");
+                    cm.Undo();
+                    // Cámara del zoom: entra suave, viaja al zoom pegado y vuelve suave.
+                    var cam = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 4 };
+                    cam.Marks.Add(new VideoMark { Kind = VideoMarkKind.Zoom, Start = new Point(0, 0), End = new Point(320, 180), From = 0.5, To = 1.5, Fade = 0.4 });
+                    cam.Marks.Add(new VideoMark { Kind = VideoMarkKind.Zoom, Start = new Point(320, 180), End = new Point(640, 360), From = 1.5, To = 2.5, Fade = 0.4 });
+                    var c0 = cam.Camera(0.2); var c1 = cam.Camera(0.7); var c2 = cam.Camera(1.2); var c3 = cam.Camera(1.7); var c4 = cam.Camera(3);
+                    Check(c0.Width == 640 && c1.Width < 640 && c1.Width > 320 && Math.Abs(c2.Width - 320) < 1 && c3.X > 0 && c3.X < 320 && Math.Abs(c3.Width - 320) < 1 && c4.Width == 640,
+                        "el zoom se acerca, se mueve al siguiente y se aleja suave");
                     Settings.Current.VideoMagnet = mag;
                     cm.Segments[1].Position = 1.5;
                     var cres = cm.Build(srcA, cutOut, new Size(640, 360), false).GetAwaiter().GetResult();
@@ -912,7 +922,7 @@ namespace CapturaDeL
                 var cm = (VideoCutModel)typeof(VideoEditorWindow).GetField("cut", bf).GetValue(w);
                 Check(cm.Segments.Count == 1, "el video empieza en un solo trozo");
                 cm.Cut(cm.Total / 2);
-                typeof(VideoEditorWindow).GetMethod("ToggleTool", bf).Invoke(w, new object[] { TimelineTool.Cut });
+                typeof(VideoEditorWindow).GetMethod("ToggleTool", bf).Invoke(w, new object[] { TimelineTool.Trim });
                 App.Pump(600);
                 Shot(w, "35b-editor-video-cortes");
                 typeof(VideoEditorWindow).GetMethod("Escape", bf).Invoke(w, null);
