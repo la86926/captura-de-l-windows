@@ -649,10 +649,10 @@ namespace CapturaDeL
                     cm.DeleteSelected();
                     Check(cm.Segments.Count == 1 && Math.Abs(cm.Total - 1.0) < 0.01 && cm.Segments[0].Position == 0, "con imán, al borrar un trozo se pegan");
                     Check(cm.Undo() && cm.Segments.Count == 2, "deshacer el corte");
-                    int before = cm.Segments.Count;
+                    int segsAntes = cm.Segments.Count;
                     double tot0 = cm.Total;
                     cm.Insert(cm.Segments[0], 0.5);
-                    Check(cm.Segments.Count == before + 2 && Math.Abs(cm.Total - tot0 - 1.0) < 0.01, "pegar un trozo en el cabezal (Ctrl+V)");
+                    Check(cm.Segments.Count == segsAntes + 2 && Math.Abs(cm.Total - tot0 - 1.0) < 0.01, "pegar un trozo en el cabezal (Ctrl+V)");
                     cm.Undo();
                     // Cámara del zoom: entra suave, viaja al zoom pegado y vuelve suave.
                     var cam = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 4 };
