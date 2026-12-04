@@ -89,17 +89,14 @@ namespace CapturaDeL
             bottom.Children.Add(timeline);
 
             marksBar = BuildMarksBar();
-            marksBar.Visibility = Visibility.Collapsed;
+            // Las herramientas de anotar siempre a mano («Anotar» siempre activo).
+            marks.Editing = true;
             marksBar.Margin = new Thickness(0, 10, 0, 0);
             bottom.Children.Add(marksBar);
 
             var actions = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
             var left = new StackPanel { Orientation = Orientation.Horizontal };
-            // Anotar: flechas, rectángulos y textos que aparecen entre dos segundos.
-            annotateBtn = UI.Btn("Anotar", ToggleAnnotate, "Pill", "pencil");
-            left.Children.Add(annotateBtn);
             var sw = UI.Switch(false, on => { mute = on; player.IsMuted = on; });
-            sw.Margin = new Thickness(14, 0, 0, 0);
             left.Children.Add(sw);
             var ml = UI.Text("Sin audio", 12.5); ml.Margin = new Thickness(6, 0, 0, 0);
             left.Children.Add(ml);
@@ -246,7 +243,6 @@ namespace CapturaDeL
                 m.To = Math.Min(Math.Max(t + 0.2, marks.Duration), t + len);
                 marks.Add(m);
                 marks.Selected = m.Id;
-                if (!marks.Editing) ToggleAnnotate();
             }
             else if (clipSeg != null) { cut.Insert(clipSeg, t); timeline.Flash(t); }
             else { System.Media.SystemSounds.Beep.Play(); return; }
@@ -268,11 +264,7 @@ namespace CapturaDeL
         void ToggleTool(TimelineTool k)
         {
             cut.Tool = cut.Tool == k ? TimelineTool.None : k;
-            if (cut.Tool != TimelineTool.None)
-            {
-                if (marks.Editing) ToggleAnnotate();
-                marks.Kind = null;
-            }
+            if (cut.Tool != TimelineTool.None) marks.Kind = null;
             SyncTools();
             Refresh();
         }
@@ -281,7 +273,6 @@ namespace CapturaDeL
         {
             void On(Button b, bool on) { if (b == null) return; if (on) b.Background = Theme.AccentSoft; else b.ClearValue(BackgroundProperty); }
             On(magnetBtn, cut.Magnet);
-            On(annotateBtn, marks.Editing);
             foreach (var kb in kindBtns) kb.Background = marks.Kind != null && (VideoMarkKind)kb.Tag == marks.Kind ? Theme.AccentSoft : Brushes.Transparent;
         }
 
@@ -609,7 +600,6 @@ namespace CapturaDeL
                     marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Color = marks.Color, From = t, To = Math.Min(marks.Duration, t + 3), AnimIn = marks.AnimIn, AnimOut = marks.AnimOut, Fade = marks.FadeSeconds, FadeOut = marks.FadeOutSeconds,
                         Layer = overlay, LayerBox = box, LayerAnnotations = drawn });
                 }
-                if (!marks.Editing) ToggleAnnotate();
                 Activate();
             });
         }
