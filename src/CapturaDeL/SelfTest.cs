@@ -665,6 +665,14 @@ namespace CapturaDeL
                     var cres2 = cm.Build(srcA, cutOut2, new Size(640, 360), false).GetAwaiter().GetResult();
                     double cd2 = cres2 == null ? 0 : FFmpeg.Duration(cutOut2);
                     Check(cres2 != null && Math.Abs(cd2 - expect) < 0.4, $"video con congelado, velocidad y transición ({cd2:0.00} s de {expect:0.00} s)");
+                    var js = cm.Junctions();
+                    var trMv = cm.ActiveTransitions()[0].tr;
+                    var otro = js.FirstOrDefault(j => j.after != trMv.After);
+                    if (otro.after != Guid.Empty)
+                    {
+                        cm.MoveTransition(trMv.Id, otro.after);
+                        Check(cm.ActiveTransitions().Count == 1 && Math.Abs(cm.ActiveTransitions()[0].at - otro.at) < 0.01, "arrastrar la transición a otro corte");
+                    }
                     cm.Undo(); cm.Undo(); cm.Undo();
                     // Cámara del zoom: entra suave, viaja al zoom pegado y vuelve suave.
                     var cam = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 4 };

@@ -240,6 +240,27 @@ namespace CapturaDeL
             foreach (var (tr, _, d) in ActiveTransitions()) tr.Duration = Math.Max(0.2, d);
         }
 
+        /// <summary>Todas las uniones (cortes) donde dos tramos quedan pegados.</summary>
+        public List<(Guid after, double at)> Junctions()
+        {
+            var sorted = Segments.OrderBy(s => s.Position).ToList();
+            var list = new List<(Guid, double)>();
+            for (int i = 0; i + 1 < sorted.Count; i++)
+                if (Math.Abs(sorted[i + 1].Position - sorted[i].End) < 0.02) list.Add((sorted[i].Id, sorted[i].End));
+            return list;
+        }
+
+        /// <summary>Lleva una transición a otro corte (si allí ya hay una, intercambian lugares).</summary>
+        public void MoveTransition(Guid id, Guid after)
+        {
+            var tr = Transitions.FirstOrDefault(x => x.Id == id);
+            if (tr == null || tr.After == after) return;
+            var other = Transitions.FirstOrDefault(x => x.After == after);
+            if (other != null) other.After = tr.After;
+            tr.After = after;
+            ClampTransitions();
+        }
+
         /// <summary>Agrega una transición en la unión más cercana a t (si ya hay, la elige).</summary>
         public bool AddTransition(double t)
         {
@@ -380,9 +401,11 @@ namespace CapturaDeL
         double scrollT;           // segundo que se ve en el borde izquierdo
         const double Inset = 8, RulerH = 20, TrackY = 24, TrackH = 46, LaneY0 = 78, LaneH = 18;
 
-        enum DragKind { None, Playhead, SegMove, SegTrim, Mark, Transition }
+        enum DragKind { None, Playhead, SegMove, SegTrim, Mark, Transition, TransitionMove }
         VideoTransition dragTr;
-        double dragTrAt;
+        double dragTrAt, dragTrGrab;
+        double? moveTrT;          // transición que se arrastra a otro corte: dónde va
+        Guid? moveTrTarget;       // el corte donde va a caer
 
         // Colores: anotaciones celeste, zoom verde caña (pasto) pastel, transiciones verde azulado.
         static readonly Color MarkColor = Color.FromRgb(0x7D, 0xC7, 0xF5);
@@ -545,8 +568,17 @@ namespace CapturaDeL
                 if (r.Width > 16) DrawBrackets(dc, r, sel ? (Brush)Theme.Accent : Brushes.White);
             }
             // Transiciones (verde azulado) sobre la unión de dos tramos.
-            foreach (var (tr, j, d) in cut.ActiveTransitions())
+            foreach (var (tr, j0, d) in cut.ActiveTransitions())
             {
+                double j = j0;
+                if (drag == DragKind.TransitionMove && dragTr != null && dragTr.Id == tr.Id && moveTrT.HasValue)
+                {
+                    // Mientras se arrastra: una marca en el corte donde va a caer y la cápsula sigue al puntero.
+                    foreach (var jj in cut.Junctions())
+                        if (moveTrTarget == jj.after)
+                            dc.DrawRoundedRectangle(new SolidColorBrush(TransitionColor), null, new Rect(X(jj.at) - 1.5, TrackY - 4, 3, TrackH + 8), 1.5, 1.5);
+                    j = moveTrT.Value;
+                }
                 var r = TransitionRect(j, d);
                 bool tsel = cut.SelectedTransition == tr.Id;
                 dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(tsel ? 255 : 225), TransitionColor.R, TransitionColor.G, TransitionColor.B)),
@@ -569,13 +601,17 @@ namespace CapturaDeL
                 {
                     var (fi, fo) = marks.Ramps(m);
                     dc.PushClip(new RectangleGeometry(lr, 4, 4));
-                    var light = Theme.Brush(0xFFFFFF, 102);
-                    dc.DrawRectangle(light, null, new Rect(lr.Left, lr.Top, Math.Min(lr.Width, fi * Pps), lr.Height));
-                    double wo = Math.Min(lr.Width, fo * Pps);
-                    dc.DrawRectangle(light, null, new Rect(lr.Right - wo, lr.Top, wo, lr.Height));
-                    // Tiradores finos donde termina la entrada (acercar) y empieza la salida (alejar): se jalan.
-                    foreach (double hx in new[] { lr.Left + fi * Pps, lr.Right - fo * Pps })
-                        if (hx > lr.Left + 2 && hx < lr.Right - 2) dc.DrawRoundedRectangle(Brushes.White, null, new Rect(hx - 1, lr.Top + 2, 2, lr.Height - 4), 1, 1);
+                    // Rampa de entrada (aparece / acercar) y de salida (desaparece / alejar): zona más oscura con su diagonal.
+                    double xi = Math.Min(lr.Right, lr.Left + fi * Pps), xo = Math.Max(lr.Left, lr.Right - fo * Pps);
+                    var shade = Theme.Brush(0x000000, 41);
+                    dc.DrawRectangle(shade, null, new Rect(lr.Left, lr.Top, xi - lr.Left, lr.Height));
+                    dc.DrawRectangle(shade, null, new Rect(xo, lr.Top, lr.Right - xo, lr.Height));
+                    var rampPen = new Pen(Theme.Brush(0x000000, 115), 1.2);
+                    dc.DrawLine(rampPen, new Point(lr.Left, lr.Bottom), new Point(xi, lr.Top));
+                    dc.DrawLine(rampPen, new Point(xo, lr.Top), new Point(lr.Right, lr.Bottom));
+                    // Tiradores donde termina la entrada y empieza la salida: se jalan.
+                    foreach (double hx in new[] { xi, xo })
+                        if (hx > lr.Left + 2 && hx < lr.Right - 2) dc.DrawRoundedRectangle(Theme.Brush(0x000000, 153), null, new Rect(hx - 1.25, lr.Top + 1, 2.5, lr.Height - 2), 1, 1);
                     dc.Pop();
                 }
             }
@@ -725,7 +761,9 @@ namespace CapturaDeL
                 if (th != null)
                 {
                     cut.SelectedTransition = th.Id; cut.Selected = null; marks.Selected = null;
-                    if (tpart != 0) { drag = DragKind.Transition; dragTr = th; dragTrAt = tat; }
+                    dragTr = th; dragTrAt = tat;
+                    if (tpart != 0) drag = DragKind.Transition;
+                    else { drag = DragKind.TransitionMove; dragTrGrab = tp - tat; }
                     marks.Notify();
                     InvalidateVisual();
                     return;
@@ -851,6 +889,15 @@ namespace CapturaDeL
                     cut.ClampTransitions();
                     break;
                 }
+                case DragKind.TransitionMove:
+                {
+                    // Se arrastra a cualquier corte: al soltar se pega al más cercano.
+                    double c = tp - dragTrGrab;
+                    var js = cut.Junctions();
+                    moveTrT = c;
+                    moveTrTarget = js.Count == 0 ? (Guid?)null : js.OrderBy(j => Math.Abs(j.at - c)).First().after;
+                    break;
+                }
                 case DragKind.Mark when markPart >= 3:
                 {
                     // Entrada (acercar) o salida (alejar) jalando su tirador en la barra.
@@ -888,7 +935,13 @@ namespace CapturaDeL
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
             if ((drag == DragKind.SegMove || drag == DragKind.SegTrim || drag == DragKind.Transition) && moved) cut.Commit();
-            drag = DragKind.None; trimLineX = null; moved = false;
+            if (drag == DragKind.TransitionMove && moveTrTarget.HasValue && dragTr != null && dragTr.After != moveTrTarget.Value)
+            {
+                cut.Snapshot();
+                cut.MoveTransition(dragTr.Id, moveTrTarget.Value);
+                cut.Commit();
+            }
+            drag = DragKind.None; trimLineX = null; moved = false; moveTrT = null; moveTrTarget = null;
             ReleaseMouseCapture();
             Hover(e.GetPosition(this));
         }
@@ -897,7 +950,7 @@ namespace CapturaDeL
         {
             if (drag == DragKind.None) trimLineX = null;
             if (OnPlayhead(p)) Cursor = Cursors.SizeWE;
-            else if (OnTrack(p) && TransitionHit(p, out _, out int tp2) != null) Cursor = tp2 == 0 ? Cursors.Hand : Cursors.SizeWE;
+            else if (OnTrack(p) && TransitionHit(p, out _, out int tp2) != null) Cursor = tp2 == 0 ? Cursors.SizeAll : Cursors.SizeWE;
             else if (OnTrack(p) && Edge(p, out bool left) is VideoSegment es)
             {
                 trimLineX = X(left ? es.Position : es.End);
