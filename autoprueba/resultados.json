@@ -1,0 +1,176 @@
+[
+  {
+    "Name": "seguridad_tecla_P",
+    "Ok": true,
+    "Detail": "Aumentar tama\u00F1o: \u002B (vk 187)",
+    "Ms": 2
+  },
+  {
+    "Name": "ajustes_guardar_y_leer",
+    "Ok": true,
+    "Detail": "C:\\Users\\runneradmin\\AppData\\Roaming\\Captura de L\\ajustes.json",
+    "Ms": 48
+  },
+  {
+    "Name": "atajos_globales",
+    "Ok": true,
+    "Detail": "9 de 9 registrados",
+    "Ms": 27
+  },
+  {
+    "Name": "captura_de_pantalla",
+    "Ok": true,
+    "Detail": "420\u00D7300 \u00B7 pantallas: 1 \u00B7 escala 1 \u00B7 ventana: ok",
+    "Ms": 870
+  },
+  {
+    "Name": "pantalla_completa",
+    "Ok": true,
+    "Detail": "1024\u00D7768",
+    "Ms": 42
+  },
+  {
+    "Name": "unidor_desplazamiento",
+    "Ok": true,
+    "Detail": "60\u00D71380 exacto (baja, sube y retrocede al final)",
+    "Ms": 17
+  },
+  {
+    "Name": "unidor_pantalla_completa",
+    "Ok": true,
+    "Detail": "90\u00D71400 exacto con una barra fija al lado",
+    "Ms": 10
+  },
+  {
+    "Name": "editor_exportar",
+    "Ok": true,
+    "Detail": "31 anotaciones \u00B7 fondo 996\u00D7656",
+    "Ms": 764
+  },
+  {
+    "Name": "editor_nuevas_funciones",
+    "Ok": true,
+    "Detail": "31 anotaciones \u00B7 grupos, bloqueo, estilo, tama\u00F1o, favoritos, espacio extra y proyectos",
+    "Ms": 402
+  },
+  {
+    "Name": "editor_141_sellos_formulas",
+    "Ok": true,
+    "Detail": "f\u00F3rmula en 986 ms \u00B7 sellos, globo, paso a paso, cuentagotas y unir",
+    "Ms": 1252
+  },
+  {
+    "Name": "editor_143_recorte_letra_alinear",
+    "Ok": true,
+    "Detail": "cuentagotas, recorte de imagen, tipo de letra, alinear, PDF y video con anotaciones",
+    "Ms": 1709
+  },
+  {
+    "Name": "ventana_editor",
+    "Ok": true,
+    "Detail": "ventana, tarjeta y reapertura",
+    "Ms": 5383
+  },
+  {
+    "Name": "capas_y_texto_girado",
+    "Ok": true,
+    "Detail": "32 capas \u00B7 texto a -12\u00B0",
+    "Ms": 807
+  },
+  {
+    "Name": "ctrl_s_guarda_y_cierra",
+    "Ok": true,
+    "Detail": "guardado y cerrado sin tarjeta",
+    "Ms": 1013
+  },
+  {
+    "Name": "ventana_ajustes",
+    "Ok": true,
+    "Detail": "todas las secciones",
+    "Ms": 3353
+  },
+  {
+    "Name": "selector_de_area",
+    "Ok": true,
+    "Detail": "abre, se ve y cancela",
+    "Ms": 1323
+  },
+  {
+    "Name": "tarjeta_acceso_rapido",
+    "Ok": true,
+    "Detail": "ok",
+    "Ms": 1080
+  },
+  {
+    "Name": "fijar_en_pantalla",
+    "Ok": true,
+    "Detail": "ok",
+    "Ms": 1128
+  },
+  {
+    "Name": "aviso",
+    "Ok": true,
+    "Detail": "ok",
+    "Ms": 781
+  },
+  {
+    "Name": "portapapeles",
+    "Ok": true,
+    "Detail": "900\u00D7560",
+    "Ms": 330
+  },
+  {
+    "Name": "despues_de_capturar",
+    "Ok": true,
+    "Detail": "guardar \u002B copiar \u002B tarjeta \u002B historial",
+    "Ms": 977
+  },
+  {
+    "Name": "sombra_de_ventana",
+    "Ok": true,
+    "Detail": "980\u00D7640",
+    "Ms": 80
+  },
+  {
+    "Name": "historial",
+    "Ok": true,
+    "Detail": "3 elementos",
+    "Ms": 1091
+  },
+  {
+    "Name": "texto_ocr",
+    "Ok": true,
+    "Detail": "Captura OCR 2026 Windows",
+    "Ms": 146
+  },
+  {
+    "Name": "grabacion_video_y_gif",
+    "Ok": true,
+    "Detail": "codificador h264_mf \u00B7 3.0 s \u00B7 GIF 129 KB",
+    "Ms": 3937
+  },
+  {
+    "Name": "editor_de_video",
+    "Ok": true,
+    "Detail": "ok",
+    "Ms": 3268
+  },
+  {
+    "Name": "bandeja",
+    "Ok": true,
+    "Detail": "23 opciones",
+    "Ms": 88
+  },
+  {
+    "Name": "bienvenida",
+    "Ok": true,
+    "Detail": "ok",
+    "Ms": 430
+  },
+  {
+    "Name": "guardar_jpg_y_png",
+    "Ok": true,
+    "Detail": "ok",
+    "Ms": 43
+  }
+]

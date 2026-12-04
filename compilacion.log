@@ -1,0 +1,7 @@
+  Determining projects to restore...
+  Restored D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\CapturaDeL.csproj (in 8.64 sec).
+D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\VideoEditor.cs(38,37): warning CS0169: The field 'VideoEditorWindow.trimBtn' is never used [D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\CapturaDeL.csproj]
+D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\ScrollingCapture.cs(30,18): warning CS0169: The field 'ScrollingCapture.autoSwitch' is never used [D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\CapturaDeL.csproj]
+D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\VideoEditor.cs(38,16): warning CS0169: The field 'VideoEditorWindow.annotateBtn' is never used [D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\CapturaDeL.csproj]
+  CapturaDeL -> D:\a\captura-de-l-windows\captura-de-l-windows\src\CapturaDeL\bin\Release\net8.0-windows10.0.19041.0\win-x64\CapturaDeL.dll
+  CapturaDeL -> D:\a\captura-de-l-windows\captura-de-l-windows\publish\

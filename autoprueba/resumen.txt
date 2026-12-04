@@ -1,0 +1,29 @@
+OK     seguridad_tecla_P  (2 ms)  Aumentar tamaño: + (vk 187)
+OK     ajustes_guardar_y_leer  (48 ms)  C:\Users\runneradmin\AppData\Roaming\Captura de L\ajustes.json
+OK     atajos_globales  (27 ms)  9 de 9 registrados
+OK     captura_de_pantalla  (870 ms)  420×300 · pantallas: 1 · escala 1 · ventana: ok
+OK     pantalla_completa  (42 ms)  1024×768
+OK     unidor_desplazamiento  (17 ms)  60×1380 exacto (baja, sube y retrocede al final)
+OK     unidor_pantalla_completa  (10 ms)  90×1400 exacto con una barra fija al lado
+OK     editor_exportar  (764 ms)  31 anotaciones · fondo 996×656
+OK     editor_nuevas_funciones  (402 ms)  31 anotaciones · grupos, bloqueo, estilo, tamaño, favoritos, espacio extra y proyectos
+OK     editor_141_sellos_formulas  (1252 ms)  fórmula en 986 ms · sellos, globo, paso a paso, cuentagotas y unir
+OK     editor_143_recorte_letra_alinear  (1709 ms)  cuentagotas, recorte de imagen, tipo de letra, alinear, PDF y video con anotaciones
+OK     ventana_editor  (5383 ms)  ventana, tarjeta y reapertura
+OK     capas_y_texto_girado  (807 ms)  32 capas · texto a -12°
+OK     ctrl_s_guarda_y_cierra  (1013 ms)  guardado y cerrado sin tarjeta
+OK     ventana_ajustes  (3353 ms)  todas las secciones
+OK     selector_de_area  (1323 ms)  abre, se ve y cancela
+OK     tarjeta_acceso_rapido  (1080 ms)  ok
+OK     fijar_en_pantalla  (1128 ms)  ok
+OK     aviso  (781 ms)  ok
+OK     portapapeles  (330 ms)  900×560
+OK     despues_de_capturar  (977 ms)  guardar + copiar + tarjeta + historial
+OK     sombra_de_ventana  (80 ms)  980×640
+OK     historial  (1091 ms)  3 elementos
+OK     texto_ocr  (146 ms)  Captura OCR 2026 Windows
+OK     grabacion_video_y_gif  (3937 ms)  codificador h264_mf · 3.0 s · GIF 129 KB
+OK     editor_de_video  (3268 ms)  ok
+OK     bandeja  (88 ms)  23 opciones
+OK     bienvenida  (430 ms)  ok
+OK     guardar_jpg_y_png  (43 ms)  ok
