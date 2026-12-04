@@ -25,6 +25,8 @@ namespace CapturaDeL
         readonly VideoCutModel cut = new VideoCutModel();
         VideoMarksLayer marksLayer;
         VideoTimelineView timeline;
+        System.Windows.Shapes.Rectangle dipRect;
+        Button speedBtn;
         StackPanel marksBar;
         TextBox markText;
         TextBlock markTimes, fadeLabel;
@@ -74,7 +76,30 @@ namespace CapturaDeL
             UI.Tip(cutBtn, "Cortar en el cabezal (Ctrl+T)");
             magnetBtn = UI.Btn("Imán", () => { cut.Magnet = !cut.Magnet; SyncTools(); }, "Pill", "magnet");
             magnetBtn.Margin = new Thickness(6, 0, 0, 0);
-            tr.Children.Add(cutBtn); tr.Children.Add(magnetBtn);
+            var freezeBtn = UI.Btn("Congelar", FreezeAtPlayhead, "Pill", "snowflake");
+            freezeBtn.Margin = new Thickness(6, 0, 0, 0);
+            var transBtn = UI.Btn("Transición", AddTransition, "Pill", "transition");
+            transBtn.Margin = new Thickness(6, 0, 0, 0);
+            // Velocidad del tramo elegido (×0.5 … ×4).
+            speedBtn = UI.Btn("Velocidad ×1  ▾", () => { }, "Pill");
+            speedBtn.Margin = new Thickness(6, 0, 0, 0);
+            speedBtn.Click += (s, e) =>
+            {
+                var menu = new ContextMenu();
+                var cur = cut.Segments.FirstOrDefault(x => x.Id == cut.Selected)?.Speed ?? 1;
+                foreach (var v in VideoCutModel.Speeds)
+                {
+                    var sv = v;
+                    var mi = new MenuItem { Header = "×" + VideoCutModel.SpeedText(sv), IsCheckable = true, IsChecked = Math.Abs(sv - cur) < 0.001 };
+                    mi.Click += (s2, e2) => { cut.SetSpeed(sv); Refresh(); };
+                    menu.Items.Add(mi);
+                }
+                menu.PlacementTarget = speedBtn;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.IsOpen = true;
+            };
+            magnetBtn.Margin = new Thickness(6, 0, 0, 0);
+            tr.Children.Add(cutBtn); tr.Children.Add(freezeBtn); tr.Children.Add(transBtn); tr.Children.Add(speedBtn); tr.Children.Add(magnetBtn);
             tr.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(10, 4, 6, 4) });
             tr.Children.Add(UI.IconBtn("zoomout", "", () => timeline.ZoomStep(1 / 1.6), 16));
             tr.Children.Add(UI.IconBtn("magnifier", "", () => timeline.ZoomStep(1.6), 16));
@@ -117,6 +142,9 @@ namespace CapturaDeL
             marksLayer.EditText += () => Dispatcher.BeginInvoke(new Action(() => { markText?.Focus(); markText?.SelectAll(); }));
             var stage = new Grid { ClipToBounds = true };
             stage.Children.Add(player);
+            // Negro de las transiciones (fundido), encima del video y debajo de las anotaciones.
+            dipRect = new System.Windows.Shapes.Rectangle { Fill = Brushes.Black, Opacity = 0, IsHitTestVisible = false };
+            stage.Children.Add(dipRect);
             stage.Children.Add(marksLayer);
             stage.SizeChanged += (s, e) => UpdateZoom();
             root.Children.Add(new Border { Background = Theme.Brush(0x111114), Child = stage, Margin = new Thickness(16, 16, 16, 0), CornerRadius = new CornerRadius(10) });
@@ -207,6 +235,24 @@ namespace CapturaDeL
             else if (key == Key.Delete || key == Key.Back) { if (marks.Selected != null) marks.DeleteSelected(); else cut.DeleteSelected(); Refresh(); e.Handled = true; }
         }
 
+        /// <summary>Congela el cuadro que está en el cabezal por 3 s (para anotar sobre él); se alarga o acorta jalando sus bordes.</summary>
+        void FreezeAtPlayhead()
+        {
+            double t = marks.Current;
+            var src = cut.SourceTime(t) ?? cut.SourceTime(Math.Max(0, t - 0.05));
+            if (src == null) { System.Media.SystemSounds.Beep.Play(); return; }
+            cut.Freeze(t, src.Value);
+            timeline.Flash(t);
+            Refresh();
+        }
+
+        /// <summary>Transición suave en la unión de tramos más cercana al cabezal.</summary>
+        void AddTransition()
+        {
+            if (!cut.AddTransition(marks.Current)) HUD.Toast("Primero corta el video (Ctrl+T) para tener dos tramos", "scissors", null, 2);
+            Refresh();
+        }
+
         /// <summary>Ctrl+T o las tijeras: corta el video justo en el cabezal.</summary>
         void CutAtPlayhead()
         {
@@ -256,6 +302,7 @@ namespace CapturaDeL
             cut.Tool = TimelineTool.None;
             marks.Selected = null;
             cut.Selected = null;
+            cut.SelectedTransition = null;
             SyncTools();
             Refresh();
         }
@@ -278,6 +325,13 @@ namespace CapturaDeL
 
         void Refresh()
         {
+            if (dipRect != null) dipRect.Opacity = cut.Dip(marks.Current);
+            if (speedBtn != null)
+            {
+                var ss = cut.Segments.FirstOrDefault(x => x.Id == cut.Selected);
+                speedBtn.Content = "Velocidad ×" + VideoCutModel.SpeedText(ss?.Speed ?? 1) + "  ▾";
+                speedBtn.IsEnabled = ss != null && ss.FreezeAt == null;
+            }
             marksLayer?.InvalidateVisual();
             timeline?.InvalidateMeasure();
             timeline?.InvalidateVisual();
@@ -320,14 +374,7 @@ namespace CapturaDeL
             t = Math.Max(0, Math.Min(cut.Total, t));
             marks.Current = t;
             int i = cut.SegmentAt(t);
-            if (i >= 0)
-            {
-                var sg = cut.Segments[i];
-                curSeg = i;
-                player.Position = TimeSpan.FromSeconds(sg.SrcStart + (t - sg.Position));
-                player.Opacity = 1;
-                if (playing) player.Play();
-            }
+            if (i >= 0) EnterSegment(i, t);
             else
             {
                 curSeg = -1;
@@ -338,6 +385,26 @@ namespace CapturaDeL
                 gapT0 = t; gapClock.Restart();
             }
             Refresh();
+        }
+
+        /// <summary>Entra a un trozo en el segundo t: con su velocidad, o quieto si es una imagen congelada.</summary>
+        void EnterSegment(int i, double t)
+        {
+            var sg = cut.Segments[i];
+            curSeg = i; nextSeg = -1;
+            player.Opacity = 1;
+            if (sg.FreezeAt is double fz)
+            {
+                player.Pause();
+                player.Position = TimeSpan.FromSeconds(fz);
+                gapT0 = t; gapClock.Restart();
+            }
+            else
+            {
+                player.SpeedRatio = sg.Speed;
+                player.Position = TimeSpan.FromSeconds(sg.SrcStart + (t - sg.Position) * sg.Speed);
+                if (playing) player.Play();
+            }
         }
 
         /// <summary>Terminó un trozo: sigue el siguiente (o un hueco negro, o el final).</summary>
@@ -355,13 +422,7 @@ namespace CapturaDeL
                 player.Position = TimeSpan.FromSeconds(nx.SrcStart);
                 gapT0 = end; gapClock.Restart();
             }
-            else
-            {
-                curSeg = j;
-                player.Position = TimeSpan.FromSeconds(nx.SrcStart);
-                player.Opacity = 1;
-                player.Play();
-            }
+            else EnterSegment(j, nx.Position);
         }
 
         void PlayTick()
@@ -370,19 +431,23 @@ namespace CapturaDeL
             if (curSeg >= 0 && curSeg < cut.Segments.Count)
             {
                 var sg = cut.Segments[curSeg];
-                double src = player.Position.TotalSeconds;
-                marks.Current = Math.Min(sg.End, sg.Position + Math.Max(0, src - sg.SrcStart));
-                if (src >= sg.SrcEnd - 0.03) Advance();
+                if (sg.FreezeAt != null)
+                {
+                    marks.Current = Math.Min(sg.End, gapT0 + gapClock.Elapsed.TotalSeconds);
+                    if (marks.Current >= sg.End - 0.001) Advance();
+                }
+                else
+                {
+                    double src = player.Position.TotalSeconds;
+                    marks.Current = Math.Min(sg.End, sg.Position + Math.Max(0, src - sg.SrcStart) / sg.Speed);
+                    if (src >= sg.SrcEnd - 0.03 * sg.Speed) Advance();
+                }
             }
             else
             {
                 marks.Current = gapT0 + gapClock.Elapsed.TotalSeconds;
                 if (nextSeg >= 0 && nextSeg < cut.Segments.Count && marks.Current >= cut.Segments[nextSeg].Position)
-                {
-                    curSeg = nextSeg; nextSeg = -1;
-                    player.Opacity = 1;
-                    player.Play();
-                }
+                    EnterSegment(nextSeg, cut.Segments[nextSeg].Position);
                 else if (nextSeg < 0 && marks.Current >= cut.Total) { playing = false; marks.Current = cut.Total; UpdatePlayIcon(); }
             }
             timeline.Follow();
@@ -397,7 +462,8 @@ namespace CapturaDeL
             {
                 if (marks.Current >= cut.Total - 0.05) Seek(0);
                 playing = true;
-                if (curSeg >= 0) player.Play(); else { gapT0 = marks.Current; gapClock.Restart(); }
+                bool still = curSeg < 0 || (curSeg < cut.Segments.Count && cut.Segments[curSeg].FreezeAt != null);
+                if (!still) player.Play(); else { gapT0 = marks.Current; gapClock.Restart(); }
             }
             UpdatePlayIcon();
         }

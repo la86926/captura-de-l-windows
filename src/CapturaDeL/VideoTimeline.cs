@@ -18,26 +18,52 @@ namespace CapturaDeL
         public Guid Id = Guid.NewGuid();
         public double SrcStart, SrcEnd;   // segundos del video original
         public double Position;           // dónde empieza en la línea de tiempo
-        public double Length => SrcEnd - SrcStart;
+        /// <summary>Velocidad (×0.5 … ×4): a ×2 el tramo dura la mitad.</summary>
+        public double Speed = 1;
+        /// <summary>Imagen congelada: el cuadro de ese segundo del original, quieto (SrcStart…SrcEnd solo mide cuánto dura).</summary>
+        public double? FreezeAt;
+        public double Length => (SrcEnd - SrcStart) / Speed;
         public double End => Position + Length;
         public VideoSegment Copy() => (VideoSegment)MemberwiseClone();
+        /// <summary>Corta en k segundos (de la línea de tiempo) desde su inicio: esta queda como la primera parte y devuelve la segunda.</summary>
+        public VideoSegment SplitAt(double k)
+        {
+            var b = Copy();
+            b.Id = Guid.NewGuid();
+            SrcEnd = SrcStart + k * Speed;
+            b.SrcStart = SrcEnd;
+            b.Position = Position + k;
+            return b;
+        }
+    }
+
+    /// <summary>Transición entre dos tramos pegados: un fundido suave (a negro y de vuelta) centrado en la unión.</summary>
+    public class VideoTransition
+    {
+        public Guid Id = Guid.NewGuid();
+        public Guid After;               // el tramo de la izquierda
+        public double Duration = 0.8;
+        public VideoTransition Copy() => (VideoTransition)MemberwiseClone();
     }
 
     /// <summary>Herramienta de la línea de tiempo: ninguna (elegir y mover) o recortar (jalar los bordes).</summary>
     public enum TimelineTool { None, Trim }
 
-    /// <summary>Cortes del video: los trozos, el imán y deshacer.</summary>
+    /// <summary>Cortes del video: los trozos, el imán, las transiciones y deshacer.</summary>
     public class VideoCutModel
     {
         public List<VideoSegment> Segments = new List<VideoSegment>();
+        public List<VideoTransition> Transitions = new List<VideoTransition>();
         public TimelineTool Tool = TimelineTool.None;
-        public Guid? Selected;
+        public Guid? Selected, SelectedTransition;
         public double SourceDuration = 1;
         public List<BitmapSource> Thumbs = new List<BitmapSource>();
         public int ThumbCount = 1;
         /// <summary>Los trozos cambiaron de verdad (al soltar): se rehace lo que se ve.</summary>
         public event Action Committed;
-        readonly List<List<VideoSegment>> undo = new List<List<VideoSegment>>();
+        readonly List<(List<VideoSegment>, List<VideoTransition>)> undo = new List<(List<VideoSegment>, List<VideoTransition>)>();
+        public static readonly double[] Speeds = { 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4 };
+        public static string SpeedText(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
         /// <summary>Imán: los trozos quedan pegados (sin huecos). Sin imán se pueden separar (el hueco sale en negro).</summary>
         public bool Magnet
@@ -57,26 +83,28 @@ namespace CapturaDeL
         {
             SourceDuration = duration;
             Segments = new List<VideoSegment> { new VideoSegment { SrcStart = 0, SrcEnd = duration, Position = 0 } };
+            Transitions = new List<VideoTransition>();
         }
 
-        /// <summary>¿Quedó igual que el video original (sin cortes ni huecos)?</summary>
-        public bool IsOriginal => Segments.Count == 1 && Segments[0].Position < 0.001 && Segments[0].SrcStart < 0.001 && Math.Abs(Segments[0].SrcEnd - SourceDuration) < 0.02;
+        /// <summary>¿Quedó igual que el video original (sin cortes, huecos, velocidad, congelados ni transiciones)?</summary>
+        public bool IsOriginal => Segments.Count == 1 && Segments[0].Position < 0.001 && Segments[0].SrcStart < 0.001 && Math.Abs(Segments[0].SrcEnd - SourceDuration) < 0.02
+            && Segments[0].FreezeAt == null && Math.Abs(Segments[0].Speed - 1) < 0.001 && ActiveTransitions().Count == 0;
 
         public void Commit() => Committed?.Invoke();
 
         public void Snapshot()
         {
-            undo.Add(Segments.Select(s => s.Copy()).ToList());
+            undo.Add((Segments.Select(s => s.Copy()).ToList(), Transitions.Select(t => t.Copy()).ToList()));
             if (undo.Count > 60) undo.RemoveAt(0);
         }
 
-        /// <summary>Ctrl+Z: deshace el último corte, recorte o movimiento.</summary>
+        /// <summary>Ctrl+Z: deshace el último corte, recorte, movimiento, congelado, velocidad o transición.</summary>
         public bool Undo()
         {
             if (undo.Count == 0) return false;
-            Segments = undo[undo.Count - 1];
+            (Segments, Transitions) = undo[undo.Count - 1];
             undo.RemoveAt(undo.Count - 1);
-            Selected = null;
+            Selected = null; SelectedTransition = null;
             Commit();
             return true;
         }
@@ -89,7 +117,24 @@ namespace CapturaDeL
             foreach (var s in Segments) { s.Position = t; t += s.Length; }
         }
 
+        /// <summary>Sin imán: si un tramo creció y pisa al siguiente, el siguiente se corre.</summary>
+        public void ResolveOverlaps()
+        {
+            Segments = Segments.OrderBy(s => s.Position).ToList();
+            for (int i = 1; i < Segments.Count; i++)
+                if (Segments[i].Position < Segments[i - 1].End - 0.0005) Segments[i].Position = Segments[i - 1].End;
+        }
+
         public int SegmentAt(double t) => Segments.FindIndex(s => t >= s.Position && t < s.End);
+
+        /// <summary>El segundo del video original que se ve en t (null en un hueco).</summary>
+        public double? SourceTime(double t)
+        {
+            int i = SegmentAt(t);
+            if (i < 0) return null;
+            var s = Segments[i];
+            return s.FreezeAt ?? s.SrcStart + (t - s.Position) * s.Speed;
+        }
 
         /// <summary>Corta en el segundo t (el trozo que está ahí se parte en dos).</summary>
         public bool Cut(double t)
@@ -100,40 +145,13 @@ namespace CapturaDeL
             double k = t - s.Position;
             if (k <= 0.05 || s.Length - k <= 0.05) return false;
             Snapshot();
-            var b = new VideoSegment { SrcStart = s.SrcStart + k, SrcEnd = s.SrcEnd, Position = t };
-            s.SrcEnd = s.SrcStart + k;
+            var b = s.SplitAt(k);
             Segments.Insert(i + 1, b);
+            // Una transición que salía de este tramo ahora sale de la segunda parte.
+            foreach (var tr in Transitions) if (tr.After == s.Id) tr.After = b.Id;
             Selected = null;
             Commit();
             return true;
-        }
-
-        /// <summary>Recorta en el cabezal (Ctrl+C): el trozo pierde la parte entre su borde más cercano y el cabezal.
-        /// Devuelve dónde queda el cabezal (null si no se pudo).</summary>
-        public double? Trim(double t)
-        {
-            int i = SegmentAt(t);
-            if (i < 0) return null;
-            var s = Segments[i];
-            double k = t - s.Position;
-            if (k <= 0.05 || s.Length - k <= 0.05) return null;
-            Snapshot();
-            double r = t;
-            if (k < s.Length / 2)
-            {
-                // Más cerca del inicio: se quita el comienzo.
-                s.SrcStart += k;
-                if (Magnet) { Pack(); r = s.Position; } else s.Position = t;
-            }
-            else
-            {
-                // Más cerca del final: se quita el final.
-                s.SrcEnd = s.SrcStart + k;
-                if (Magnet) Pack();
-            }
-            Selected = null;
-            Commit();
-            return r;
         }
 
         /// <summary>Pega una copia del trozo en t: si cae dentro de otro, lo parte ahí; lo que sigue se corre.</summary>
@@ -148,9 +166,9 @@ namespace CapturaDeL
                 double k = t - seg.Position;
                 if (k > 0.05 && seg.Length - k > 0.05)
                 {
-                    var b = new VideoSegment { SrcStart = seg.SrcStart + k, SrcEnd = seg.SrcEnd, Position = t };
-                    seg.SrcEnd = seg.SrcStart + k;
+                    var b = seg.SplitAt(k);
                     Segments.Insert(i + 1, b);
+                    foreach (var tr in Transitions) if (tr.After == seg.Id) tr.After = b.Id;
                 }
             }
             n.Id = Guid.NewGuid();
@@ -159,20 +177,101 @@ namespace CapturaDeL
             Segments.Add(n);
             Segments = Segments.OrderBy(x => x.Position).ToList();
             if (Magnet) Pack();
-            Selected = n.Id;
+            Selected = n.Id; SelectedTransition = null;
+            Commit();
+        }
+
+        /// <summary>Congela el cuadro del segundo `frame` del original en t, por 3 s (se alarga o acorta jalando sus bordes).</summary>
+        public void Freeze(double t, double frame) => Insert(new VideoSegment { SrcStart = 0, SrcEnd = 3, Position = t, FreezeAt = frame }, t);
+
+        /// <summary>Velocidad del tramo elegido.</summary>
+        public void SetSpeed(double v)
+        {
+            var s = Segments.FirstOrDefault(x => x.Id == Selected);
+            if (s == null || s.FreezeAt != null) return;
+            Snapshot();
+            s.Speed = v;
+            if (Magnet) Pack(); else ResolveOverlaps();
+            ClampTransitions();
             Commit();
         }
 
         public bool DeleteSelected()
         {
+            if (SelectedTransition != null)
+            {
+                Snapshot();
+                Transitions.RemoveAll(t => t.Id == SelectedTransition);
+                SelectedTransition = null;
+                Commit();
+                return true;
+            }
             int i = Segments.FindIndex(s => s.Id == Selected);
             if (i < 0 || Segments.Count < 2) return false;
             Snapshot();
+            var id = Segments[i].Id;
             Segments.RemoveAt(i);
+            Transitions.RemoveAll(t => t.After == id);
             Selected = null;
             if (Magnet) Pack();
             Commit();
             return true;
+        }
+
+        // ---------- Transiciones ----------
+
+        /// <summary>Las transiciones que valen (su tramo tiene otro pegado a la derecha), con su unión y su duración.</summary>
+        public List<(VideoTransition tr, double at, double duration)> ActiveTransitions()
+        {
+            var list = new List<(VideoTransition, double, double)>();
+            foreach (var tr in Transitions)
+            {
+                var a = Segments.FirstOrDefault(s => s.Id == tr.After);
+                if (a == null) continue;
+                var b = Segments.FirstOrDefault(s => s.Id != a.Id && Math.Abs(s.Position - a.End) < 0.02);
+                if (b == null) continue;
+                list.Add((tr, a.End, Math.Min(tr.Duration, Math.Min(a.Length, b.Length))));
+            }
+            return list;
+        }
+
+        public void ClampTransitions()
+        {
+            foreach (var (tr, _, d) in ActiveTransitions()) tr.Duration = Math.Max(0.2, d);
+        }
+
+        /// <summary>Agrega una transición en la unión más cercana a t (si ya hay, la elige).</summary>
+        public bool AddTransition(double t)
+        {
+            var sorted = Segments.OrderBy(s => s.Position).ToList();
+            VideoSegment best = null;
+            for (int i = 0; i + 1 < sorted.Count; i++)
+                if (Math.Abs(sorted[i + 1].Position - sorted[i].End) < 0.02 && (best == null || Math.Abs(sorted[i].End - t) < Math.Abs(best.End - t)))
+                    best = sorted[i];
+            if (best == null) return false;
+            var ex = Transitions.FirstOrDefault(x => x.After == best.Id);
+            if (ex != null) { SelectedTransition = ex.Id; Selected = null; return true; }
+            Snapshot();
+            var tr = new VideoTransition { After = best.Id };
+            Transitions.Add(tr);
+            ClampTransitions();
+            SelectedTransition = tr.Id; Selected = null;
+            Commit();
+            return true;
+        }
+
+        /// <summary>Cuánto negro hay en t por las transiciones (0 = nada, 1 = todo negro).</summary>
+        public double Dip(double t)
+        {
+            double v = 0;
+            foreach (var (_, j, d) in ActiveTransitions())
+            {
+                double h = d / 2;
+                if (h <= 0.001 || Math.Abs(t - j) >= h) continue;
+                double k = 1 - Math.Abs(t - j) / h;
+                v = Math.Max(v, k * k * (3 - 2 * k));
+            }
+            return v;
         }
 
         /// <summary>Ancho y alto del video (Size.Empty si no se pudo leer).</summary>
@@ -207,11 +306,38 @@ namespace CapturaDeL
                 parts.Append(audio ? $"[v{n}][a{n}]" : $"[v{n}]");
                 n++;
             }
+            // Fundido de las transiciones: la mitad al final del tramo de la izquierda y la mitad al inicio del siguiente.
+            var trs = ActiveTransitions();
+            string Atempo(double sp)
+            {
+                var list = new List<string>();
+                while (sp > 2.0001) { list.Add("atempo=2"); sp /= 2; }
+                while (sp < 0.4999) { list.Add("atempo=0.5"); sp /= 0.5; }
+                if (Math.Abs(sp - 1) > 0.0001) list.Add("atempo=" + ci(sp));
+                return list.Count == 0 ? "" : "," + string.Join(",", list);
+            }
             foreach (var s in Segments.OrderBy(x => x.Position))
             {
                 if (s.Position > cursor + 0.01) Gap(s.Position - cursor);
-                f.Append($"[0:v]trim=start={ci(s.SrcStart)}:end={ci(s.SrcEnd)},setpts=PTS-STARTPTS,fps=30,scale={w}:{h},setsar=1,format=yuv420p[v{n}];");
-                if (audio) f.Append($"[0:a]atrim=start={ci(s.SrcStart)}:end={ci(s.SrcEnd)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{n}];");
+                double len = s.Length;
+                double fin = trs.Where(x => Math.Abs(x.at - s.Position) < 0.02).Select(x => x.duration / 2).DefaultIfEmpty(0).Max();
+                double fout = trs.Where(x => x.tr.After == s.Id).Select(x => x.duration / 2).DefaultIfEmpty(0).Max();
+                string vf = "", af = "";
+                if (fin > 0.01) { vf += $",fade=t=in:st=0:d={ci(fin)}"; af += $",afade=t=in:st=0:d={ci(fin)}"; }
+                if (fout > 0.01) { vf += $",fade=t=out:st={ci(Math.Max(0, len - fout))}:d={ci(fout)}"; af += $",afade=t=out:st={ci(Math.Max(0, len - fout))}:d={ci(fout)}"; }
+                if (s.FreezeAt is double fz)
+                {
+                    // Imagen congelada: un cuadro que se repite todo lo que dura (y en silencio).
+                    f.Append($"[0:v]trim=start={ci(fz)}:duration=0.2,setpts=PTS-STARTPTS,fps=30,trim=end_frame=1,scale={w}:{h},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration={ci(len)},trim=duration={ci(len)}{vf}[v{n}];");
+                    if (audio) f.Append($"anullsrc=r=48000:cl=stereo,atrim=duration={ci(len)},aformat=sample_fmts=fltp:channel_layouts=stereo[a{n}];");
+                }
+                else
+                {
+                    string pts = Math.Abs(s.Speed - 1) > 0.001 ? $"(PTS-STARTPTS)/{ci(s.Speed)}" : "PTS-STARTPTS";
+                    f.Append($"[0:v]trim=start={ci(s.SrcStart)}:end={ci(s.SrcEnd)},setpts={pts},fps=30,scale={w}:{h},setsar=1,format=yuv420p{vf}[v{n}];");
+                    if (audio) f.Append($"[0:a]atrim=start={ci(s.SrcStart)}:end={ci(s.SrcEnd)},asetpts=PTS-STARTPTS{Atempo(s.Speed)},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo{af}[a{n}];");
+                }
+                if (s.FreezeAt != null && audio && af != "") { /* el silencio no necesita fundido */ }
                 parts.Append(audio ? $"[v{n}][a{n}]" : $"[v{n}]");
                 n++;
                 cursor = Math.Max(cursor, s.End);
@@ -254,7 +380,36 @@ namespace CapturaDeL
         double scrollT;           // segundo que se ve en el borde izquierdo
         const double Inset = 8, RulerH = 20, TrackY = 24, TrackH = 46, LaneY0 = 78, LaneH = 18;
 
-        enum DragKind { None, Playhead, SegMove, SegTrim, Mark }
+        enum DragKind { None, Playhead, SegMove, SegTrim, Mark, Transition }
+        VideoTransition dragTr;
+        double dragTrAt;
+
+        // Colores: anotaciones celeste, zoom verde caña (pasto) pastel, transiciones verde azulado.
+        static readonly Color MarkColor = Color.FromRgb(0x7D, 0xC7, 0xF5);
+        static readonly Color ZoomColor = Color.FromRgb(0x99, 0xD6, 0x85);
+        static readonly Color TransitionColor = Color.FromRgb(0x33, 0xA8, 0x9E);
+
+        Rect TransitionRect(double at, double d)
+        {
+            double w = Math.Max(14, d * Pps);
+            return new Rect(X(at) - w / 2, TrackY + TrackH / 2 - 9, w, 18);
+        }
+
+        /// <summary>Transición bajo el puntero: 0 = el medio, 1/2 = sus puntas (se jalan para alargarla o acortarla).</summary>
+        VideoTransition TransitionHit(Point p, out double at, out int part)
+        {
+            at = 0; part = 0;
+            foreach (var (tr, j, d) in cut.ActiveTransitions())
+            {
+                var r = TransitionRect(j, d);
+                var rr = r; rr.Inflate(4, 4);
+                if (!rr.Contains(p)) continue;
+                at = j;
+                part = Math.Abs(p.X - r.Left) <= 6 ? 1 : Math.Abs(p.X - r.Right) <= 6 ? 2 : 0;
+                return tr;
+            }
+            return null;
+        }
         DragKind drag;
         VideoSegment dragSeg, dragOrig;
         bool dragLeft, moved;
@@ -378,7 +533,8 @@ namespace CapturaDeL
                 DrawThumbs(dc, s, r);
                 if (r.Width > 90)
                 {
-                    var ft = new FormattedText(s.Length.ToString("0.0", CultureInfo.InvariantCulture) + " s", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, durTf, 9, Brushes.White, dpi);
+                    string tag = s.FreezeAt != null ? "❄ " : Math.Abs(s.Speed - 1) > 0.001 ? "×" + VideoCutModel.SpeedText(s.Speed) + " · " : "";
+                    var ft = new FormattedText(tag + s.Length.ToString("0.0", CultureInfo.InvariantCulture) + " s", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, durTf, 9, Brushes.White, dpi);
                     var pill = new Rect(r.Left + r.Width / 2 - (ft.Width + 8) / 2, r.Bottom - ft.Height - 7, ft.Width + 8, ft.Height + 2);
                     dc.DrawRoundedRectangle(Theme.Brush(0x000000, 140), null, pill, 4, 4);
                     dc.DrawText(ft, new Point(pill.Left + 4, pill.Top + 1));
@@ -388,14 +544,26 @@ namespace CapturaDeL
                 // Corchetes [ ] en las puntas: dónde empieza y termina el trozo (se jalan para recortar).
                 if (r.Width > 16) DrawBrackets(dc, r, sel ? (Brush)Theme.Accent : Brushes.White);
             }
+            // Transiciones (verde azulado) sobre la unión de dos tramos.
+            foreach (var (tr, j, d) in cut.ActiveTransitions())
+            {
+                var r = TransitionRect(j, d);
+                bool tsel = cut.SelectedTransition == tr.Id;
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(tsel ? 255 : 225), TransitionColor.R, TransitionColor.G, TransitionColor.B)),
+                    new Pen(tsel ? Brushes.White : Theme.Brush(0x000000, 90), tsel ? 2 : 1), r, 9, 9);
+                var pen = new Pen(Brushes.White, 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                double cx = r.Left + r.Width / 2, cy = r.Top + r.Height / 2;
+                dc.DrawLine(pen, new Point(cx - 5, cy - 4), new Point(cx, cy)); dc.DrawLine(pen, new Point(cx, cy), new Point(cx - 5, cy + 4));
+                dc.DrawLine(pen, new Point(cx + 5, cy - 4), new Point(cx, cy)); dc.DrawLine(pen, new Point(cx, cy), new Point(cx + 5, cy + 4));
+            }
             // Anotaciones (cada una en su fila).
             for (int i = 0; i < marks.Marks.Count; i++)
             {
                 var m = marks.Marks[i];
                 bool sel = marks.Selected == m.Id;
-                var c = m.Color;
+                var c = m.Kind == VideoMarkKind.Zoom ? ZoomColor : MarkColor;
                 var lr = LaneRect(i, m);
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(sel ? 242 : 153), c.R, c.G, c.B)), sel ? new Pen(Theme.Brush(0x000000, 120), 1) : null, lr, 4, 4);
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(sel ? 255 : 192), c.R, c.G, c.B)), sel ? new Pen(Theme.Brush(0x000000, 120), 1) : null, lr, 4, 4);
                 // Entrada y salida (en el zoom: acercar y alejar) más claras en las puntas de la barra.
                 if (m.HasRamps && lr.Width > 8)
                 {
@@ -463,7 +631,7 @@ namespace CapturaDeL
             for (double xk = r.Left; xk < r.Right; xk += tw)
             {
                 if (xk + tw < 0 || xk > ActualWidth) continue;
-                double ts = s.SrcStart + (xk - r.Left + tw / 2) / Pps;
+                double ts = s.FreezeAt ?? s.SrcStart + (xk - r.Left + tw / 2) / Pps * s.Speed;
                 int idx = Math.Min(cut.Thumbs.Count - 1, Math.Max(0, (int)(ts / Math.Max(0.01, cut.SourceDuration) * cut.ThumbCount)));
                 dc.DrawImage(cut.Thumbs[idx], new Rect(xk, r.Top, tw, r.Height));
             }
@@ -519,7 +687,7 @@ namespace CapturaDeL
         {
             if (p.Y < RulerH) return true;
             if (Math.Abs(p.X - X(marks.Current)) > 5) return false;
-            return !(OnTrack(p) && Edge(p, out _) != null);
+            return !(OnTrack(p) && (Edge(p, out _) != null || TransitionHit(p, out _, out _) != null));
         }
 
         /// <summary>La línea larga se ve un momento en t (después de cortar o recortar con el teclado).</summary>
@@ -552,6 +720,17 @@ namespace CapturaDeL
             if (OnPlayhead(p)) { drag = DragKind.Playhead; SeekTo(tp); return; }
             if (OnTrack(p))
             {
+                // Transición: se elige; sus puntas se jalan para alargarla o acortarla.
+                var th = TransitionHit(p, out double tat, out int tpart);
+                if (th != null)
+                {
+                    cut.SelectedTransition = th.Id; cut.Selected = null; marks.Selected = null;
+                    if (tpart != 0) { drag = DragKind.Transition; dragTr = th; dragTrAt = tat; }
+                    marks.Notify();
+                    InvalidateVisual();
+                    return;
+                }
+                cut.SelectedTransition = null;
                 // Los bordes de cada trozo se jalan para recortar (siempre, sin activar nada).
                 {
                     var es = Edge(p, out bool left);
@@ -633,30 +812,43 @@ namespace CapturaDeL
                     double dt = tp - downT;
                     var others = cut.Segments.Where(x => x.Id != dragSeg.Id).ToList();
                     var o = dragOrig;
+                    // Congelado: sus bordes solo cambian cuánto dura (hasta 60 s). Con velocidad, el original avanza más rápido.
+                    double sp = o.Speed;
+                    double minSrc = o.FreezeAt != null ? o.SrcEnd - 60 : 0;
+                    double maxSrc = o.FreezeAt != null ? o.SrcStart + 60 : cut.SourceDuration;
                     if (dragLeft)
                     {
-                        double ns = Math.Max(0, Math.Min(o.SrcEnd - 0.1, o.SrcStart + dt));
+                        double ns = Math.Max(minSrc, Math.Min(o.SrcEnd - 0.1 * sp, o.SrcStart + dt * sp));
                         if (!cut.Magnet)
                         {
                             double lo = others.Where(x => x.End <= o.Position + 0.001).Select(x => x.End).DefaultIfEmpty(0).Max();
-                            double pos = Math.Max(lo, o.Position + (ns - o.SrcStart));
-                            ns = o.SrcStart + (pos - o.Position);
+                            double pos = Math.Max(lo, o.Position + (ns - o.SrcStart) / sp);
+                            ns = o.SrcStart + (pos - o.Position) * sp;
                             dragSeg.Position = pos;
                         }
                         dragSeg.SrcStart = ns;
                     }
                     else
                     {
-                        double ne = Math.Min(cut.SourceDuration, Math.Max(o.SrcStart + 0.1, o.SrcEnd + dt));
+                        double ne = Math.Min(maxSrc, Math.Max(o.SrcStart + 0.1 * sp, o.SrcEnd + dt * sp));
                         if (!cut.Magnet)
                         {
                             double hi = others.Where(x => x.Position >= o.End - 0.001).Select(x => x.Position).DefaultIfEmpty(double.PositiveInfinity).Min();
-                            if (!double.IsInfinity(hi)) ne = Math.Min(ne, o.SrcStart + (hi - o.Position));
+                            if (!double.IsInfinity(hi)) ne = Math.Min(ne, o.SrcStart + (hi - o.Position) * sp);
                         }
                         dragSeg.SrcEnd = ne;
                     }
                     if (cut.Magnet) cut.Pack();
+                    cut.ClampTransitions();
                     trimLineX = X(dragLeft ? dragSeg.Position : dragSeg.End);
+                    break;
+                }
+                case DragKind.Transition:
+                {
+                    // Más larga o más corta, siempre centrada en la unión.
+                    if (!moved) { cut.Snapshot(); moved = true; }
+                    dragTr.Duration = Math.Max(0.2, Math.Min(3, 2 * Math.Abs(tp - dragTrAt)));
+                    cut.ClampTransitions();
                     break;
                 }
                 case DragKind.Mark when markPart >= 3:
@@ -695,7 +887,7 @@ namespace CapturaDeL
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
-            if ((drag == DragKind.SegMove || drag == DragKind.SegTrim) && moved) cut.Commit();
+            if ((drag == DragKind.SegMove || drag == DragKind.SegTrim || drag == DragKind.Transition) && moved) cut.Commit();
             drag = DragKind.None; trimLineX = null; moved = false;
             ReleaseMouseCapture();
             Hover(e.GetPosition(this));
@@ -705,6 +897,7 @@ namespace CapturaDeL
         {
             if (drag == DragKind.None) trimLineX = null;
             if (OnPlayhead(p)) Cursor = Cursors.SizeWE;
+            else if (OnTrack(p) && TransitionHit(p, out _, out int tp2) != null) Cursor = tp2 == 0 ? Cursors.Hand : Cursors.SizeWE;
             else if (OnTrack(p) && Edge(p, out bool left) is VideoSegment es)
             {
                 trimLineX = X(left ? es.Position : es.End);
