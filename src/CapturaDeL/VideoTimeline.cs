@@ -376,10 +376,10 @@ namespace CapturaDeL
                 dc.PushClip(geo);
                 dc.DrawRectangle(Theme.Brush(0x29292B), null, r);
                 DrawThumbs(dc, s, r);
-                if (r.Width > 70)
+                if (r.Width > 90)
                 {
                     var ft = new FormattedText(s.Length.ToString("0.0", CultureInfo.InvariantCulture) + " s", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, durTf, 9, Brushes.White, dpi);
-                    var pill = new Rect(r.Left + 17, r.Bottom - ft.Height - 8, ft.Width + 8, ft.Height + 2);
+                    var pill = new Rect(r.Left + r.Width / 2 - (ft.Width + 8) / 2, r.Bottom - ft.Height - 7, ft.Width + 8, ft.Height + 2);
                     dc.DrawRoundedRectangle(Theme.Brush(0x000000, 140), null, pill, 4, 4);
                     dc.DrawText(ft, new Point(pill.Left + 4, pill.Top + 1));
                 }
@@ -438,15 +438,19 @@ namespace CapturaDeL
         /// <summary>Corchetes rectos y gruesos, como [ ], con un borde oscuro para que se vean sobre cualquier imagen.</summary>
         static void DrawBrackets(DrawingContext dc, Rect r, Brush color)
         {
-            const double stem = 4, arm = 10, inset = 4;
+            // Asas oscuras en las puntas (se ven sobre imágenes claras y son fáciles de tomar), con el corchete encima.
+            const double tab = 16, stem = 3, arm = 8, inset = 6;
+            dc.PushClip(new RectangleGeometry(r, 6, 6));
+            var dark = Theme.Brush(0x000000, 140);
+            dc.DrawRectangle(dark, null, new Rect(r.Left, r.Top, tab, r.Height));
+            dc.DrawRectangle(dark, null, new Rect(r.Right - tab, r.Top, tab, r.Height));
+            dc.Pop();
             double top = r.Top + inset, bottom = r.Bottom - inset;
             var rects = new[]
             {
-                new Rect(r.Left + 3, top, stem, bottom - top), new Rect(r.Left + 3, top, arm, stem), new Rect(r.Left + 3, bottom - stem, arm, stem),
-                new Rect(r.Right - 3 - stem, top, stem, bottom - top), new Rect(r.Right - 3 - arm, top, arm, stem), new Rect(r.Right - 3 - arm, bottom - stem, arm, stem),
+                new Rect(r.Left + 5, top, stem, bottom - top), new Rect(r.Left + 5, top, arm, stem), new Rect(r.Left + 5, bottom - stem, arm, stem),
+                new Rect(r.Right - 5 - stem, top, stem, bottom - top), new Rect(r.Right - 5 - arm, top, arm, stem), new Rect(r.Right - 5 - arm, bottom - stem, arm, stem),
             };
-            var dark = Theme.Brush(0x000000, 128);
-            foreach (var q in rects) { var o = q; o.Inflate(1, 1); dc.DrawRectangle(dark, null, o); }
             foreach (var q in rects) dc.DrawRectangle(color, null, q);
         }
 
@@ -470,12 +474,19 @@ namespace CapturaDeL
         VideoSegment Edge(Point p, out bool left)
         {
             left = false;
-            VideoSegment best = null; double bd = 13;   // área amplia para tomar el borde
+            VideoSegment best = null; double bs = double.MaxValue;
             foreach (var s in cut.Segments)
             {
-                double d1 = Math.Abs(p.X - X(s.Position)), d2 = Math.Abs(p.X - X(s.End));
-                if (d1 < bd) { bd = d1; best = s; left = true; }
-                if (d2 < bd) { bd = d2; best = s; left = false; }
+                foreach (var (isLeft, ex) in new[] { (true, X(s.Position)), (false, X(s.End)) })
+                {
+                    double d = Math.Abs(p.X - ex);
+                    if (d > 18) continue;                                   // área amplia para tomar el borde
+                    // Donde se juntan dos tramos: el inicio del de la derecha se toma desde su lado ([),
+                    // y el final del de la izquierda desde el suyo (]).
+                    bool wrongSide = isLeft ? p.X < ex - 1 : p.X > ex + 1;
+                    double score = d + (wrongSide ? 20 : 0);
+                    if (score < bs) { bs = score; best = s; left = isLeft; }
+                }
             }
             return best;
         }
@@ -502,7 +513,14 @@ namespace CapturaDeL
             return null;
         }
 
-        bool OnPlayhead(Point p) => p.Y < RulerH || Math.Abs(p.X - X(marks.Current)) <= 5;
+        /// <summary>En la regla siempre se mueve el cabezal; en la pista del video, los corchetes de los tramos tienen prioridad
+        /// (después de cortar con Ctrl+T el cabezal queda justo en el borde y no dejaba recortar).</summary>
+        bool OnPlayhead(Point p)
+        {
+            if (p.Y < RulerH) return true;
+            if (Math.Abs(p.X - X(marks.Current)) > 5) return false;
+            return !(OnTrack(p) && Edge(p, out _) != null);
+        }
 
         /// <summary>La línea larga se ve un momento en t (después de cortar o recortar con el teclado).</summary>
         public void Flash(double t)
