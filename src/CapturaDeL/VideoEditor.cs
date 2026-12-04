@@ -72,12 +72,9 @@ namespace CapturaDeL
             var tr = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             cutBtn = UI.Btn("Cortar", CutAtPlayhead, "Pill", "scissors");
             UI.Tip(cutBtn, "Cortar en el cabezal (Ctrl+T)");
-            trimBtn = UI.Btn("Recortar", () => ToggleTool(TimelineTool.Trim), "Pill", "trimtool");
-            UI.Tip(trimBtn, "Recortar (Ctrl+C)");
-            trimBtn.Margin = new Thickness(6, 0, 0, 0);
             magnetBtn = UI.Btn("Imán", () => { cut.Magnet = !cut.Magnet; SyncTools(); }, "Pill", "magnet");
             magnetBtn.Margin = new Thickness(6, 0, 0, 0);
-            tr.Children.Add(cutBtn); tr.Children.Add(trimBtn); tr.Children.Add(magnetBtn);
+            tr.Children.Add(cutBtn); tr.Children.Add(magnetBtn);
             tr.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(10, 4, 6, 4) });
             tr.Children.Add(UI.IconBtn("zoomout", "", () => timeline.ZoomStep(1 / 1.6), 16));
             tr.Children.Add(UI.IconBtn("magnifier", "", () => timeline.ZoomStep(1.6), 16));
@@ -256,10 +253,8 @@ namespace CapturaDeL
         void SyncTools()
         {
             void On(Button b, bool on) { if (b == null) return; if (on) b.Background = Theme.AccentSoft; else b.ClearValue(BackgroundProperty); }
-            On(trimBtn, cut.Tool == TimelineTool.Trim);
             On(magnetBtn, cut.Magnet);
             On(annotateBtn, marks.Editing);
-            if (annotateBtn != null) annotateBtn.IsEnabled = cut.Tool != TimelineTool.Trim;
             foreach (var kb in kindBtns) kb.Background = marks.Kind != null && (VideoMarkKind)kb.Tag == marks.Kind ? Theme.AccentSoft : Brushes.Transparent;
         }
 

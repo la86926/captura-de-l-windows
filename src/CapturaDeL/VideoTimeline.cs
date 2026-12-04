@@ -325,6 +325,8 @@ namespace CapturaDeL
             var tickBrush = Theme.Brush(0x000000, 70);
             var tf = new Typeface(Theme.Font, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
             double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            // Regla: una franja suave, para ver hasta dónde se puede hacer clic para mover el cabezal.
+            dc.DrawRoundedRectangle(Theme.Brush(0x000000, 15), new Pen(Theme.Brush(0x000000, 36), 0.5), new Rect(Inset, 0, W, RulerH), 5, 5);
             for (double tk = Math.Floor(scrollT / step) * step; tk <= scrollT + VisibleDur + step; tk += step)
             {
                 double xx = X(tk);
@@ -349,12 +351,23 @@ namespace CapturaDeL
                 DrawThumbs(dc, s, r);
                 if (r.Width > 14)
                 {
-                    var grip = sel ? (Brush)Theme.Accent : Theme.Brush(0xF7F7F7, 235);
-                    dc.DrawRectangle(grip, null, new Rect(r.Left, r.Top, 5, r.Height));
-                    dc.DrawRectangle(grip, null, new Rect(r.Right - 5, r.Top, 5, r.Height));
-                    var line = Theme.Brush(0x4D4D4D, 204);
-                    dc.DrawRectangle(line, null, new Rect(r.Left + 2, r.Top + r.Height / 2 - 7, 1, 14));
-                    dc.DrawRectangle(line, null, new Rect(r.Right - 3, r.Top + r.Height / 2 - 7, 1, 14));
+                    // Corchetes finos [ ] en las puntas: dónde empieza y termina el trozo (se jalan para recortar).
+                    const double arm = 5, inY = 3;
+                    var g = new StreamGeometry();
+                    using (var gc = g.Open())
+                    {
+                        gc.BeginFigure(new Point(r.Left + 2 + arm, r.Top + inY), false, false);
+                        gc.LineTo(new Point(r.Left + 2, r.Top + inY), true, true);
+                        gc.LineTo(new Point(r.Left + 2, r.Bottom - inY), true, true);
+                        gc.LineTo(new Point(r.Left + 2 + arm, r.Bottom - inY), true, true);
+                        gc.BeginFigure(new Point(r.Right - 2 - arm, r.Top + inY), false, false);
+                        gc.LineTo(new Point(r.Right - 2, r.Top + inY), true, true);
+                        gc.LineTo(new Point(r.Right - 2, r.Bottom - inY), true, true);
+                        gc.LineTo(new Point(r.Right - 2 - arm, r.Bottom - inY), true, true);
+                    }
+                    g.Freeze();
+                    dc.DrawGeometry(null, new Pen(Theme.Brush(0x000000, 115), 3.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, g);
+                    dc.DrawGeometry(null, new Pen(sel ? (Brush)Theme.Accent : Brushes.White, 1.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, g);
                 }
                 if (r.Width > 70)
                 {
@@ -383,6 +396,9 @@ namespace CapturaDeL
                     dc.DrawRectangle(light, null, new Rect(lr.Left, lr.Top, Math.Min(lr.Width, fi * Pps), lr.Height));
                     double wo = Math.Min(lr.Width, fo * Pps);
                     dc.DrawRectangle(light, null, new Rect(lr.Right - wo, lr.Top, wo, lr.Height));
+                    // Tiradores finos donde termina la entrada (acercar) y empieza la salida (alejar): se jalan.
+                    foreach (double hx in new[] { lr.Left + fi * Pps, lr.Right - fo * Pps })
+                        if (hx > lr.Left + 2 && hx < lr.Right - 2) dc.DrawRoundedRectangle(Brushes.White, null, new Rect(hx - 1, lr.Top + 2, 2, lr.Height - 4), 1, 1);
                     dc.Pop();
                 }
             }
@@ -448,8 +464,16 @@ namespace CapturaDeL
                 var r = LaneRect(i, marks.Marks[i]);
                 var rr = r; rr.Inflate(3, 2);
                 if (!rr.Contains(p)) continue;
-                part = p.X < r.Left + 7 ? 1 : p.X > r.Right - 7 ? 2 : 0;
-                return marks.Marks[i];
+                var m = marks.Marks[i];
+                part = p.X < r.Left + 6 ? 1 : p.X > r.Right - 6 ? 2 : 0;
+                // 3 = fin de la entrada (acercar), 4 = inicio de la salida (alejar).
+                if (part == 0 && m.Anim != VideoMarkAnim.None)
+                {
+                    var (fi, fo) = marks.Ramps(m);
+                    if (Math.Abs(p.X - (r.Left + fi * Pps)) <= 5) part = 3;
+                    else if (Math.Abs(p.X - (r.Right - fo * Pps)) <= 5) part = 4;
+                }
+                return m;
             }
             return null;
         }
@@ -485,7 +509,7 @@ namespace CapturaDeL
             if (OnPlayhead(p)) { drag = DragKind.Playhead; SeekTo(tp); return; }
             if (OnTrack(p))
             {
-                if (cut.Tool == TimelineTool.Trim)
+                // Los bordes de cada trozo se jalan para recortar (siempre, sin activar nada).
                 {
                     var es = Edge(p, out bool left);
                     if (es != null)
@@ -592,6 +616,15 @@ namespace CapturaDeL
                     trimLineX = X(dragLeft ? dragSeg.Position : dragSeg.End);
                     break;
                 }
+                case DragKind.Mark when markPart >= 3:
+                {
+                    // Entrada (acercar) o salida (alejar) jalando su tirador en la barra.
+                    double len = dragMark.To - dragMark.From;
+                    if (markPart == 3) { dragMark.Fade = Math.Min(Math.Max(0.1, tp - dragMark.From), Math.Max(0.1, len - dragMark.FadeOut)); marks.FadeSeconds = dragMark.Fade; }
+                    else { dragMark.FadeOut = Math.Min(Math.Max(0.1, dragMark.To - tp), Math.Max(0.1, len - dragMark.Fade)); marks.FadeOutSeconds = dragMark.FadeOut; }
+                    marks.Notify();
+                    break;
+                }
                 case DragKind.Mark:
                 {
                     double dt = tp - downT, tot = Total;
@@ -629,13 +662,13 @@ namespace CapturaDeL
         {
             if (drag == DragKind.None) trimLineX = null;
             if (OnPlayhead(p)) Cursor = Cursors.SizeWE;
-            else if (cut.Tool == TimelineTool.Trim && OnTrack(p) && Edge(p, out bool left) is VideoSegment es)
+            else if (OnTrack(p) && Edge(p, out bool left) is VideoSegment es)
             {
                 trimLineX = X(left ? es.Position : es.End);
                 Cursor = MarkCursors.Trim(left);
             }
             else if (!OnTrack(p) && MarkHit(p, out int part) != null)
-                Cursor = part == 1 ? MarkCursors.Trim(true) : part == 2 ? MarkCursors.Trim(false) : Cursors.Hand;
+                Cursor = part == 1 ? MarkCursors.Trim(true) : part == 2 ? MarkCursors.Trim(false) : part >= 3 ? Cursors.SizeWE : Cursors.Hand;
             else Cursor = Cursors.Arrow;
             InvalidateVisual();
         }
