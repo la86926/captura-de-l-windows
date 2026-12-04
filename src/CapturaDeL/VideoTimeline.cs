@@ -139,6 +139,7 @@ namespace CapturaDeL
         /// <summary>Pega una copia del trozo en t: si cae dentro de otro, lo parte ahí; lo que sigue se corre.</summary>
         public void Insert(VideoSegment s, double t)
         {
+            var n = s.Copy();   // antes de partir nada (puede ser el mismo trozo)
             Snapshot();
             int i = SegmentAt(t);
             if (i >= 0)
@@ -152,7 +153,6 @@ namespace CapturaDeL
                     Segments.Insert(i + 1, b);
                 }
             }
-            var n = s.Copy();
             n.Id = Guid.NewGuid();
             n.Position = t;
             foreach (var x in Segments) if (x.Position >= t - 0.0005) x.Position += n.Length;
