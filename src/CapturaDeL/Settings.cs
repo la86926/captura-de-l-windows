@@ -137,6 +137,9 @@ namespace CapturaDeL
         public bool RecordCountdown { get; set; } = true;
         /// <summary>Anotaciones del video: cómo entran y salen (None, Fade, Rise) y cuánto tarda (s).</summary>
         public string VideoMarkAnim { get; set; } = "Fade";
+        /// <summary>Efecto de entrada y de salida de las anotaciones del video (por separado).</summary>
+        public string VideoMarkAnimIn { get; set; } = "Fade";
+        public string VideoMarkAnimOut { get; set; } = "Fade";
         public double VideoMarkFade { get; set; } = 0.4;
         /// <summary>Salida de las anotaciones del video (en el zoom: lo que tarda en alejarse).</summary>
         public double VideoMarkFadeOut { get; set; } = -1;

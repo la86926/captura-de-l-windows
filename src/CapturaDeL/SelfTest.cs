@@ -621,13 +621,13 @@ namespace CapturaDeL
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Arrow, Start = new Point(400, 100), End = new Point(200, 250), Color = Colors.Red, From = 0.5, To = 1.5 });
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Text, Start = new Point(40, 40), Text = "Mira aquí", Color = Colors.Blue, From = 0, To = 2 });
                     vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Zoom, Start = new Point(100, 80), End = new Point(300, 200), From = 1, To = 1.8 });
-                    vm.Marks[1].Anim = VideoMarkAnim.Rise;
+                    vm.Marks[1].AnimIn = VideoMarkAnim.Up; vm.Marks[1].AnimOut = VideoMarkAnim.Right;
                     // Dibujo hecho con el editor de imágenes (todas sus herramientas) como capa del video.
                     var em = new EditorModel(Imaging.Render(new DrawingVisual(), 640, 360), 1);
                     em.Annotations.Add(new Annotation { Tool = Tool.Star, Start = new Point(500, 250), End = new Point(580, 330), Color = Colors.Orange });
                     var ov = em.RenderOverlay();
                     Check(ov.PixelWidth == 640 && ov.PixelHeight == 360, "capa del editor de imágenes para el video");
-                    vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Layer = ov, LayerBox = new Rect(460, 210, 160, 140), From = 0.2, To = 1.6, Anim = VideoMarkAnim.Fade, Fade = 0.5 });
+                    vm.Marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Layer = ov, LayerBox = new Rect(460, 210, 160, 140), From = 0.2, To = 1.6, AnimIn = VideoMarkAnim.Fade, AnimOut = VideoMarkAnim.Down, Fade = 0.5 });
                     var ap = vm.Appearance(vm.Marks[0], 0.6);
                     var mid = vm.Appearance(vm.Marks[0], 1.0);
                     Check(ap.alpha > 0 && ap.alpha < 1 && mid.alpha == 1, "las anotaciones entran y salen suave");
@@ -649,8 +649,10 @@ namespace CapturaDeL
                     cm.DeleteSelected();
                     Check(cm.Segments.Count == 1 && Math.Abs(cm.Total - 1.0) < 0.01 && cm.Segments[0].Position == 0, "con imán, al borrar un trozo se pegan");
                     Check(cm.Undo() && cm.Segments.Count == 2, "deshacer el corte");
-                    var tr = cm.Trim(0.3);
-                    Check(tr.HasValue && Math.Abs(cm.Segments[0].SrcStart - 0.3) < 0.01, "recortar en el cabezal (Ctrl+C)");
+                    int before = cm.Segments.Count;
+                    double tot0 = cm.Total;
+                    cm.Insert(cm.Segments[0], 0.5);
+                    Check(cm.Segments.Count == before + 2 && Math.Abs(cm.Total - tot0 - 1.0) < 0.01, "pegar un trozo en el cabezal (Ctrl+V)");
                     cm.Undo();
                     // Cámara del zoom: entra suave, viaja al zoom pegado y vuelve suave.
                     var cam = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 4 };

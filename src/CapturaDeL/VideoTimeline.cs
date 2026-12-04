@@ -136,6 +136,33 @@ namespace CapturaDeL
             return r;
         }
 
+        /// <summary>Pega una copia del trozo en t: si cae dentro de otro, lo parte ahí; lo que sigue se corre.</summary>
+        public void Insert(VideoSegment s, double t)
+        {
+            Snapshot();
+            int i = SegmentAt(t);
+            if (i >= 0)
+            {
+                var seg = Segments[i];
+                double k = t - seg.Position;
+                if (k > 0.05 && seg.Length - k > 0.05)
+                {
+                    var b = new VideoSegment { SrcStart = seg.SrcStart + k, SrcEnd = seg.SrcEnd, Position = t };
+                    seg.SrcEnd = seg.SrcStart + k;
+                    Segments.Insert(i + 1, b);
+                }
+            }
+            var n = s.Copy();
+            n.Id = Guid.NewGuid();
+            n.Position = t;
+            foreach (var x in Segments) if (x.Position >= t - 0.0005) x.Position += n.Length;
+            Segments.Add(n);
+            Segments = Segments.OrderBy(x => x.Position).ToList();
+            if (Magnet) Pack();
+            Selected = n.Id;
+            Commit();
+        }
+
         public bool DeleteSelected()
         {
             int i = Segments.FindIndex(s => s.Id == Selected);
@@ -349,35 +376,17 @@ namespace CapturaDeL
                 dc.PushClip(geo);
                 dc.DrawRectangle(Theme.Brush(0x29292B), null, r);
                 DrawThumbs(dc, s, r);
-                if (r.Width > 14)
-                {
-                    // Corchetes finos [ ] en las puntas: dónde empieza y termina el trozo (se jalan para recortar).
-                    const double arm = 5, inY = 3;
-                    var g = new StreamGeometry();
-                    using (var gc = g.Open())
-                    {
-                        gc.BeginFigure(new Point(r.Left + 2 + arm, r.Top + inY), false, false);
-                        gc.LineTo(new Point(r.Left + 2, r.Top + inY), true, true);
-                        gc.LineTo(new Point(r.Left + 2, r.Bottom - inY), true, true);
-                        gc.LineTo(new Point(r.Left + 2 + arm, r.Bottom - inY), true, true);
-                        gc.BeginFigure(new Point(r.Right - 2 - arm, r.Top + inY), false, false);
-                        gc.LineTo(new Point(r.Right - 2, r.Top + inY), true, true);
-                        gc.LineTo(new Point(r.Right - 2, r.Bottom - inY), true, true);
-                        gc.LineTo(new Point(r.Right - 2 - arm, r.Bottom - inY), true, true);
-                    }
-                    g.Freeze();
-                    dc.DrawGeometry(null, new Pen(Theme.Brush(0x000000, 115), 3.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, g);
-                    dc.DrawGeometry(null, new Pen(sel ? (Brush)Theme.Accent : Brushes.White, 1.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, g);
-                }
                 if (r.Width > 70)
                 {
                     var ft = new FormattedText(s.Length.ToString("0.0", CultureInfo.InvariantCulture) + " s", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, durTf, 9, Brushes.White, dpi);
-                    var pill = new Rect(r.Left + 9, r.Bottom - ft.Height - 6, ft.Width + 8, ft.Height + 2);
+                    var pill = new Rect(r.Left + 17, r.Bottom - ft.Height - 8, ft.Width + 8, ft.Height + 2);
                     dc.DrawRoundedRectangle(Theme.Brush(0x000000, 140), null, pill, 4, 4);
                     dc.DrawText(ft, new Point(pill.Left + 4, pill.Top + 1));
                 }
                 dc.Pop();
                 dc.DrawRoundedRectangle(null, new Pen(sel ? Theme.Accent : Theme.Brush(0x000000, 140), sel ? 2.5 : 1.5), r, 6, 6);
+                // Corchetes [ ] en las puntas: dónde empieza y termina el trozo (se jalan para recortar).
+                if (r.Width > 16) DrawBrackets(dc, r, sel ? (Brush)Theme.Accent : Brushes.White);
             }
             // Anotaciones (cada una en su fila).
             for (int i = 0; i < marks.Marks.Count; i++)
@@ -388,7 +397,7 @@ namespace CapturaDeL
                 var lr = LaneRect(i, m);
                 dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(sel ? 242 : 153), c.R, c.G, c.B)), sel ? new Pen(Theme.Brush(0x000000, 120), 1) : null, lr, 4, 4);
                 // Entrada y salida (en el zoom: acercar y alejar) más claras en las puntas de la barra.
-                if (m.Anim != VideoMarkAnim.None && lr.Width > 8)
+                if (m.HasRamps && lr.Width > 8)
                 {
                     var (fi, fo) = marks.Ramps(m);
                     dc.PushClip(new RectangleGeometry(lr, 4, 4));
@@ -426,6 +435,21 @@ namespace CapturaDeL
             }
         }
 
+        /// <summary>Corchetes rectos y gruesos, como [ ], con un borde oscuro para que se vean sobre cualquier imagen.</summary>
+        static void DrawBrackets(DrawingContext dc, Rect r, Brush color)
+        {
+            const double stem = 4, arm = 10, inset = 4;
+            double top = r.Top + inset, bottom = r.Bottom - inset;
+            var rects = new[]
+            {
+                new Rect(r.Left + 3, top, stem, bottom - top), new Rect(r.Left + 3, top, arm, stem), new Rect(r.Left + 3, bottom - stem, arm, stem),
+                new Rect(r.Right - 3 - stem, top, stem, bottom - top), new Rect(r.Right - 3 - arm, top, arm, stem), new Rect(r.Right - 3 - arm, bottom - stem, arm, stem),
+            };
+            var dark = Theme.Brush(0x000000, 128);
+            foreach (var q in rects) { var o = q; o.Inflate(1, 1); dc.DrawRectangle(dark, null, o); }
+            foreach (var q in rects) dc.DrawRectangle(color, null, q);
+        }
+
         void DrawThumbs(DrawingContext dc, VideoSegment s, Rect r)
         {
             if (cut.Thumbs.Count == 0) return;
@@ -446,7 +470,7 @@ namespace CapturaDeL
         VideoSegment Edge(Point p, out bool left)
         {
             left = false;
-            VideoSegment best = null; double bd = 8;
+            VideoSegment best = null; double bd = 13;   // área amplia para tomar el borde
             foreach (var s in cut.Segments)
             {
                 double d1 = Math.Abs(p.X - X(s.Position)), d2 = Math.Abs(p.X - X(s.End));
@@ -467,7 +491,7 @@ namespace CapturaDeL
                 var m = marks.Marks[i];
                 part = p.X < r.Left + 6 ? 1 : p.X > r.Right - 6 ? 2 : 0;
                 // 3 = fin de la entrada (acercar), 4 = inicio de la salida (alejar).
-                if (part == 0 && m.Anim != VideoMarkAnim.None)
+                if (part == 0 && m.HasRamps)
                 {
                     var (fi, fo) = marks.Ramps(m);
                     if (Math.Abs(p.X - (r.Left + fi * Pps)) <= 5) part = 3;
@@ -493,6 +517,7 @@ namespace CapturaDeL
 
         void SeekTo(double t)
         {
+            marks.PreviewZoom = true;
             double c = Math.Max(0, Math.Min(Total, t));
             marks.Current = c;
             Seek(c);

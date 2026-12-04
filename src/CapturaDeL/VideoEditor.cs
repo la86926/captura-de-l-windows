@@ -28,9 +28,9 @@ namespace CapturaDeL
         StackPanel marksBar;
         TextBox markText;
         TextBlock markTimes, fadeLabel;
-        List<Button> animBtns = new List<Button>();
         List<Button> kindBtns = new List<Button>();
         Slider fadeSlider, fadeOutSlider;
+        Button animInBtn, animOutBtn;
         TextBlock inName, outName, fadeOutLabel;
         bool syncingMarks;
         Button annotateBtn, cutBtn, trimBtn, magnetBtn;
@@ -193,7 +193,8 @@ namespace CapturaDeL
             {
                 if (key == Key.W) { Close(); e.Handled = true; return; }
                 if (key == Key.T) { CutAtPlayhead(); e.Handled = true; return; }
-                if (key == Key.C && !typing) { TrimAtPlayhead(); e.Handled = true; return; }
+                if (key == Key.C && !typing) { CopySelection(); e.Handled = true; return; }
+                if (key == Key.V && !typing) { Paste(); e.Handled = true; return; }
                 if (key == Key.Z && !typing) { cut.Undo(); e.Handled = true; return; }
                 return;
             }
@@ -217,13 +218,39 @@ namespace CapturaDeL
             Refresh();
         }
 
-        /// <summary>Ctrl+C: recorta en el cabezal (se quita la parte entre el cabezal y el borde más cercano del trozo).</summary>
-        void TrimAtPlayhead()
+        // Lo copiado con Ctrl+C: un trozo del video o una anotación.
+        VideoSegment clipSeg;
+        VideoMark clipMark;
+
+        /// <summary>Ctrl+C: copia la anotación o el trozo elegido.</summary>
+        void CopySelection()
         {
-            var t = cut.Trim(marks.Current);
-            if (t == null) { System.Media.SystemSounds.Beep.Play(); return; }
-            Seek(t.Value);
-            timeline.Flash(t.Value);
+            var m = marks.SelectedMark;
+            var s = cut.Segments.FirstOrDefault(x => x.Id == cut.Selected);
+            if (m != null) { clipMark = m.Copy(); clipSeg = null; }
+            else if (s != null) { clipSeg = s.Copy(); clipMark = null; }
+            else { System.Media.SystemSounds.Beep.Play(); return; }
+            HUD.Toast("Copiado", "copy", null, 1.0);
+        }
+
+        /// <summary>Ctrl+V: pega lo copiado en el cabezal (un trozo se mete ahí y lo que sigue se corre).</summary>
+        void Paste()
+        {
+            double t = marks.Current;
+            if (clipMark != null)
+            {
+                var m = clipMark.Copy();
+                double len = m.To - m.From;
+                m.Id = Guid.NewGuid();
+                m.From = t;
+                m.To = Math.Min(Math.Max(t + 0.2, marks.Duration), t + len);
+                marks.Add(m);
+                marks.Selected = m.Id;
+                if (!marks.Editing) ToggleAnnotate();
+            }
+            else if (clipSeg != null) { cut.Insert(clipSeg, t); timeline.Flash(t); }
+            else { System.Media.SystemSounds.Beep.Play(); return; }
+            Refresh();
         }
 
         /// <summary>Esc: apaga la herramienta (de anotar y de la línea de tiempo) y quita la selección.</summary>
@@ -274,7 +301,9 @@ namespace CapturaDeL
             // La cámara se acerca, se mueve y se aleja suave; mientras se ajusta un zoom se ve su marco.
             // El zoom siempre se ve al pasar por él (elegido o no). Solo con la herramienta Zoom en pausa,
             // o mientras se jala su marco, se ve el marco para ajustarlo.
-            bool editingZoom = (marks.Editing && marks.Kind == VideoMarkKind.Zoom && !playing) || marks.AdjustingZoom;
+            // Mirando el video (reproduciendo o moviendo el cabezal) el zoom se ve ampliado; al tocar el video
+            // con la herramienta Zoom se ve su marco para ajustarlo.
+            bool editingZoom = (marks.Editing && marks.Kind == VideoMarkKind.Zoom && !playing && !marks.PreviewZoom) || marks.AdjustingZoom;
             Guid? skip = null;
             var z = marks.Marks.LastOrDefault(m => m.Kind == VideoMarkKind.Zoom && marks.Visible(m));
             marks.ZoomPreviewing = editingZoom ? null : z?.Id;
@@ -371,6 +400,7 @@ namespace CapturaDeL
 
         void TogglePlay()
         {
+            marks.PreviewZoom = true;
             if (playing) { player.Pause(); playing = false; gapClock.Stop(); }
             else
             {
@@ -444,28 +474,13 @@ namespace CapturaDeL
             del.Margin = new Thickness(6, 0, 0, 0);
             row.Children.Add(del);
             sp.Children.Add(row);
-            // Entrada y salida (de la marca elegida, y de las que se hagan después).
+            // Entrada y salida, cada una con su efecto y su tiempo (de la marca elegida, y de las que se hagan después).
+            // En el zoom: cuánto tarda en acercarse y en alejarse (en medio la imagen queda fija con zoom).
             var animRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-            var al = UI.Text("Entrada y salida", 12, FontWeights.Medium, Theme.TextSoft);
-            al.VerticalAlignment = VerticalAlignment.Center; al.Margin = new Thickness(0, 0, 10, 0);
-            animRow.Children.Add(al);
-            foreach (var (an, title) in new[] { (VideoMarkAnim.None, "Sin efecto"), (VideoMarkAnim.Fade, "Desvanecer"), (VideoMarkAnim.Rise, "Subir suave") })
-            {
-                var ab = UI.Btn(title, () =>
-                {
-                    marks.Anim = an;
-                    var m = marks.SelectedMark;
-                    if (m != null) m.Anim = an;
-                    marks.Notify();
-                }, "Pill");
-                ab.Tag = an;
-                ab.Margin = new Thickness(0, 0, 4, 0);
-                animBtns.Add(ab);
-                animRow.Children.Add(ab);
-            }
-            // Entrada y salida por separado (en el zoom: acercar y alejar; en medio la imagen queda fija con zoom).
-            inName = UI.Text("Entrada", 12, null, Theme.TextSoft); inName.Margin = new Thickness(10, 0, 6, 0);
+            inName = UI.Text("Entrada", 12, FontWeights.Medium, Theme.TextSoft); inName.Margin = new Thickness(0, 0, 6, 0); inName.VerticalAlignment = VerticalAlignment.Center;
             animRow.Children.Add(inName);
+            animInBtn = EffectPicker(true);
+            animRow.Children.Add(animInBtn);
             fadeSlider = UI.Slider(0.1, 3, marks.FadeSeconds, v =>
             {
                 if (syncingMarks) return;
@@ -477,8 +492,10 @@ namespace CapturaDeL
             animRow.Children.Add(fadeSlider);
             fadeLabel = UI.Text("", 11.5, null, Theme.TextSoft); fadeLabel.Margin = new Thickness(6, 0, 0, 0);
             animRow.Children.Add(fadeLabel);
-            outName = UI.Text("Salida", 12, null, Theme.TextSoft); outName.Margin = new Thickness(12, 0, 6, 0);
+            outName = UI.Text("Salida", 12, FontWeights.Medium, Theme.TextSoft); outName.Margin = new Thickness(16, 0, 6, 0); outName.VerticalAlignment = VerticalAlignment.Center;
             animRow.Children.Add(outName);
+            animOutBtn = EffectPicker(false);
+            animRow.Children.Add(animOutBtn);
             fadeOutSlider = UI.Slider(0.1, 3, marks.FadeOutSeconds, v =>
             {
                 if (syncingMarks) return;
@@ -494,6 +511,36 @@ namespace CapturaDeL
             return sp;
         }
 
+        /// <summary>Botón con el efecto elegido; al hacer clic se despliegan todos los efectos.</summary>
+        Button EffectPicker(bool isIn)
+        {
+            var b = UI.Btn("Desvanecer", () => { }, "Pill");
+            b.Margin = new Thickness(0, 0, 6, 0);
+            b.MinWidth = 140;
+            b.Click += (s, e) =>
+            {
+                var menu = new ContextMenu();
+                var cur = isIn ? (marks.SelectedMark?.AnimIn ?? marks.AnimIn) : (marks.SelectedMark?.AnimOut ?? marks.AnimOut);
+                foreach (var a in VideoMarkAnims.All)
+                {
+                    var an = a;
+                    var mi = new MenuItem { Header = an.Title(), IsCheckable = true, IsChecked = an == cur };
+                    mi.Click += (s2, e2) =>
+                    {
+                        var m = marks.SelectedMark;
+                        if (isIn) { marks.AnimIn = an; if (m != null) m.AnimIn = an; }
+                        else { marks.AnimOut = an; if (m != null) m.AnimOut = an; }
+                        marks.Notify();
+                    };
+                    menu.Items.Add(mi);
+                }
+                menu.PlacementTarget = b;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.IsOpen = true;
+            };
+            return b;
+        }
+
         void SyncMarksBar()
         {
             if (markText == null) return;
@@ -501,15 +548,17 @@ namespace CapturaDeL
             markText.Visibility = m != null && m.Kind == VideoMarkKind.Text ? Visibility.Visible : Visibility.Collapsed;
             if (m != null && m.Kind == VideoMarkKind.Text && markText.Text != m.Text) markText.Text = m.Text;
             markTimes.Text = m == null ? "" : $"{m.From.ToString("0.0", CultureInfo.InvariantCulture)} s – {m.To.ToString("0.0", CultureInfo.InvariantCulture)} s";
-            var an = m?.Anim ?? marks.Anim;
-            foreach (var ab in animBtns) ab.Background = (VideoMarkAnim)ab.Tag == an ? Theme.AccentSoft : null;
-            foreach (var ab in animBtns) if ((VideoMarkAnim)ab.Tag != an) ab.ClearValue(BackgroundProperty);
+            var aIn = m?.AnimIn ?? marks.AnimIn; var aOut = m?.AnimOut ?? marks.AnimOut;
             if (fadeSlider != null)
             {
                 double fv = m?.Fade ?? marks.FadeSeconds, fo = m?.FadeOut ?? marks.FadeOutSeconds;
                 bool isZoom = (m?.Kind ?? marks.Kind) == VideoMarkKind.Zoom;
                 syncingMarks = true; fadeSlider.Value = fv; fadeOutSlider.Value = fo; syncingMarks = false;
-                fadeSlider.IsEnabled = fadeOutSlider.IsEnabled = an != VideoMarkAnim.None;
+                fadeSlider.IsEnabled = isZoom || aIn != VideoMarkAnim.None;
+                fadeOutSlider.IsEnabled = isZoom || aOut != VideoMarkAnim.None;
+                animInBtn.Visibility = animOutBtn.Visibility = isZoom ? Visibility.Collapsed : Visibility.Visible;
+                animInBtn.Content = aIn.Title() + "  ▾";
+                animOutBtn.Content = aOut.Title() + "  ▾";
                 fadeLabel.Text = fv.ToString("0.0", CultureInfo.InvariantCulture) + " s";
                 fadeOutLabel.Text = fo.ToString("0.0", CultureInfo.InvariantCulture) + " s";
                 inName.Text = isZoom ? "Acercar" : "Entrada";
@@ -557,7 +606,7 @@ namespace CapturaDeL
                 }
                 else
                 {
-                    marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Color = marks.Color, From = t, To = Math.Min(marks.Duration, t + 3), Anim = marks.Anim, Fade = marks.FadeSeconds, FadeOut = marks.FadeOutSeconds,
+                    marks.Add(new VideoMark { Kind = VideoMarkKind.Layer, Color = marks.Color, From = t, To = Math.Min(marks.Duration, t + 3), AnimIn = marks.AnimIn, AnimOut = marks.AnimOut, Fade = marks.FadeSeconds, FadeOut = marks.FadeOutSeconds,
                         Layer = overlay, LayerBox = box, LayerAnnotations = drawn });
                 }
                 if (!marks.Editing) ToggleAnnotate();
