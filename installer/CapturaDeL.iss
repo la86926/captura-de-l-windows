@@ -66,6 +66,25 @@ Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Imagen"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Imagen"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Imagen"; ValueData: ""; Flags: uninsdeletevalue
+; «Abrir con › Captura de L» para videos: se abren en el editor de video.
+Root: HKCU; Subkey: "Software\Classes\CapturaDeL.Video"; ValueType: string; ValueName: ""; ValueData: "Video (Captura de L)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\CapturaDeL.Video\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\CapturaDeL.exe,0"
+Root: HKCU; Subkey: "Software\Classes\CapturaDeL.Video\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Captura de L"
+Root: HKCU; Subkey: "Software\Classes\CapturaDeL.Video\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\CapturaDeL.exe"" --abrir ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Applications\CapturaDeL.exe\SupportedTypes"; ValueType: string; ValueName: ".mp4"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\CapturaDeL.exe\SupportedTypes"; ValueType: string; ValueName: ".mov"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\CapturaDeL.exe\SupportedTypes"; ValueType: string; ValueName: ".m4v"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\CapturaDeL.exe\SupportedTypes"; ValueType: string; ValueName: ".avi"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\CapturaDeL.exe\SupportedTypes"; ValueType: string; ValueName: ".mkv"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\CapturaDeL.exe\SupportedTypes"; ValueType: string; ValueName: ".webm"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\CapturaDeL.exe\SupportedTypes"; ValueType: string; ValueName: ".wmv"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: string; ValueName: "CapturaDeL.Video"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\CapturaDeL.exe"; Description: "Abrir Captura de L"; Flags: nowait postinstall skipifsilent

@@ -27,6 +27,14 @@ namespace CapturaDeL
         VideoTimelineView timeline;
         System.Windows.Shapes.Rectangle dipRect;
         Button speedBtn;
+        // Música de fondo: se escucha con su propio reproductor, al compás del video.
+        readonly MediaPlayer musicPlayer = new MediaPlayer();
+        string musicLoaded;
+        bool musicPlaying;
+        StackPanel musicVol;
+        Slider musicSlider;
+        TextBlock musicPct, muteLabel;
+        bool syncingMusic;
         StackPanel marksBar;
         TextBox markText;
         TextBlock markTimes, fadeLabel;
@@ -54,7 +62,7 @@ namespace CapturaDeL
             path = file;
             Title = "Editor de video — Captura de L";
             Icon = AppInfo.IconImage;
-            Width = 1000; Height = 720; MinWidth = 700; MinHeight = 480;
+            Width = 1000; Height = 720; MinWidth = 820; MinHeight = 480;
             Background = Brushes.White;
             FontFamily = Theme.Font;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -99,7 +107,17 @@ namespace CapturaDeL
                 menu.IsOpen = true;
             };
             magnetBtn.Margin = new Thickness(6, 0, 0, 0);
-            tr.Children.Add(cutBtn); tr.Children.Add(freezeBtn); tr.Children.Add(transBtn); tr.Children.Add(speedBtn); tr.Children.Add(magnetBtn);
+            // Música de fondo: se elige un archivo de audio; su volumen se cambia aquí y en la pista se mueve y recorta.
+            var musicBtn = UI.Btn("Música", ImportMusic, "Pill", "music");
+            musicBtn.Margin = new Thickness(6, 0, 0, 0);
+            musicVol = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, Margin = new Thickness(6, 0, 0, 0) };
+            musicSlider = UI.Slider(0, 1, 0.8, v => SetMusicVolume(v), 80);
+            musicPct = UI.Text("80%", 11.5, null, Theme.TextSoft);
+            musicPct.Width = 34; musicPct.Margin = new Thickness(4, 0, 0, 0);
+            musicVol.Children.Add(musicSlider);
+            musicVol.Children.Add(musicPct);
+            musicVol.Children.Add(UI.IconBtn("close", "", () => { cut.MusicSelected = true; cut.DeleteSelected(); Refresh(); }, 13));
+            tr.Children.Add(cutBtn); tr.Children.Add(freezeBtn); tr.Children.Add(transBtn); tr.Children.Add(speedBtn); tr.Children.Add(musicBtn); tr.Children.Add(musicVol); tr.Children.Add(magnetBtn);
             tr.Children.Add(new Border { Width = 1, Height = 20, Background = Theme.Line, Margin = new Thickness(10, 4, 6, 4) });
             tr.Children.Add(UI.IconBtn("zoomout", "", () => timeline.ZoomStep(1 / 1.6), 16));
             tr.Children.Add(UI.IconBtn("magnifier", "", () => timeline.ZoomStep(1.6), 16));
@@ -124,6 +142,7 @@ namespace CapturaDeL
             var sw = UI.Switch(false, on => { mute = on; player.IsMuted = on; });
             left.Children.Add(sw);
             var ml = UI.Text("Sin audio", 12.5); ml.Margin = new Thickness(6, 0, 0, 0);
+            muteLabel = ml;
             left.Children.Add(ml);
             actions.Children.Add(left);
             var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -173,7 +192,8 @@ namespace CapturaDeL
                 var src = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
                 src?.AddHook(WndProc);
             };
-            Closed += (s, e) => { tick.Stop(); player.Close(); };
+            Closed += (s, e) => { tick.Stop(); player.Close(); musicPlayer.Close(); };
+            player.Volume = 1;
             SyncTools();
         }
 
@@ -303,6 +323,7 @@ namespace CapturaDeL
             marks.Selected = null;
             cut.Selected = null;
             cut.SelectedTransition = null;
+            cut.MusicSelected = false;
             SyncTools();
             Refresh();
         }
@@ -332,6 +353,19 @@ namespace CapturaDeL
                 speedBtn.Content = "Velocidad ×" + VideoCutModel.SpeedText(ss?.Speed ?? 1) + "  ▾";
                 speedBtn.IsEnabled = ss != null && ss.FreezeAt == null;
             }
+            if (musicVol != null)
+            {
+                musicVol.Visibility = cut.Music != null ? Visibility.Visible : Visibility.Collapsed;
+                if (cut.Music != null)
+                {
+                    syncingMusic = true;
+                    musicSlider.Value = cut.Music.Volume;
+                    syncingMusic = false;
+                    musicPct.Text = (int)Math.Round(cut.Music.Volume * 100) + "%";
+                }
+                if (muteLabel != null) muteLabel.Text = cut.Music == null ? "Sin audio" : "Sin audio del video";
+            }
+            SyncMusic();
             marksLayer?.InvalidateVisual();
             timeline?.InvalidateMeasure();
             timeline?.InvalidateVisual();
@@ -364,6 +398,71 @@ namespace CapturaDeL
             m2.Translate(vr.X, vr.Y);
             player.RenderTransform = new MatrixTransform(m2);
             player.Clip = new RectangleGeometry(new Rect(vr.X + zr.X * k, vr.Y + zr.Y * k, zr.Width * k, zr.Height * k));
+        }
+
+        // ---------- Música de fondo ----------
+
+        /// <summary>Elige un archivo de audio (de la PC) como música de fondo; si ya había, la cambia.</summary>
+        void ImportMusic()
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Elige la música de fondo",
+                Filter = "Audio|*.mp3;*.m4a;*.aac;*.wav;*.wma;*.ogg;*.flac;*.opus|Todos los archivos|*.*",
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            _ = LoadMusic(dlg.FileName);
+        }
+
+        async System.Threading.Tasks.Task LoadMusic(string file)
+        {
+            double d = await System.Threading.Tasks.Task.Run(() => FFmpeg.Duration(file));
+            bool hasAudio = await System.Threading.Tasks.Task.Run(() => VideoCutModel.HasAudio(file));
+            if (!hasAudio || double.IsNaN(d) || d < 0.3) { HUD.Toast("Ese archivo no tiene audio", "close"); return; }
+            var old = cut.Music;
+            cut.Snapshot();
+            var m = new VideoMusic { Path = file, Duration = d, SrcEnd = Math.Min(d, Math.Max(0.5, cut.Total)) };
+            if (old != null) { m.Volume = old.Volume; m.Position = old.Position; m.SrcEnd = Math.Min(d, Math.Max(0.5, cut.Total - old.Position)); }
+            cut.Music = m;
+            cut.MusicSelected = true; cut.Selected = null; cut.SelectedTransition = null; marks.Selected = null;
+            cut.Commit();
+            Refresh();
+            if (cut.MusicPeaksPath != file)
+            {
+                var peaks = await System.Threading.Tasks.Task.Run(() => VideoCutModel.ReadPeaks(file));
+                cut.MusicPeaks = peaks; cut.MusicPeaksPath = file;
+                timeline.InvalidateVisual();
+            }
+        }
+
+        void SetMusicVolume(double v)
+        {
+            if (syncingMusic || cut.Music == null) return;
+            cut.Music.Volume = Math.Max(0, Math.Min(1, v));
+            Refresh();
+        }
+
+        /// <summary>La música suena (o calla) al compás de lo que se ve, con su volumen y sus fundidos.</summary>
+        void SyncMusic()
+        {
+            var m = cut.Music;
+            if (m == null)
+            {
+                if (musicLoaded != null) { musicPlayer.Stop(); musicPlayer.Close(); musicLoaded = null; musicPlaying = false; }
+                return;
+            }
+            if (musicLoaded != m.Path) { musicPlayer.Open(new Uri(m.Path)); musicLoaded = m.Path; musicPlaying = false; }
+            double t = marks.Current;
+            bool inside = t >= m.Position && t < m.VisibleEnd(cut.Total);
+            if (playing && inside)
+            {
+                double want = m.SrcStart + (t - m.Position);
+                musicPlayer.Volume = m.VolumeAt(t, cut.Total);
+                if (!musicPlaying || Math.Abs(musicPlayer.Position.TotalSeconds - want) > 0.3)
+                    musicPlayer.Position = TimeSpan.FromSeconds(want);
+                if (!musicPlaying) { musicPlayer.Play(); musicPlaying = true; }
+            }
+            else if (musicPlaying) { musicPlayer.Pause(); musicPlaying = false; }
         }
 
         // ---------- Reproducción por trozos ----------
@@ -457,7 +556,7 @@ namespace CapturaDeL
         void TogglePlay()
         {
             marks.PreviewZoom = true;
-            if (playing) { player.Pause(); playing = false; gapClock.Stop(); }
+            if (playing) { player.Pause(); playing = false; gapClock.Stop(); SyncMusic(); }
             else
             {
                 if (marks.Current >= cut.Total - 0.05) Seek(0);
@@ -696,7 +795,7 @@ namespace CapturaDeL
             {
                 // Con anotaciones: un MP4 con ellas; el GIF sale de ese MP4.
                 string mp4 = fmt == "gif" ? System.IO.Path.Combine(tmpDir, "marcas-" + Guid.NewGuid().ToString("N") + ".mp4") : outPath;
-                result = await marks.Export(src, mp4, 0, total, mute);
+                result = await marks.Export(src, mp4, 0, total, mute && cut.Music == null);   // con música, el audio se queda (es la música)
                 if (result != null && fmt == "gif")
                 {
                     result = await System.Threading.Tasks.Task.Run(() => FFmpeg.Gif(mp4, outPath, Math.Max(5, Settings.Current.GifFps), Math.Max(200, Settings.Current.GifMaxWidth)));

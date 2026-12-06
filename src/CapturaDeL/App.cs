@@ -52,11 +52,21 @@ namespace CapturaDeL
         public static string[] Args = Array.Empty<string>();
         public static List<string> PendingOpen = new List<string>();
 
-        /// <summary>Imágenes pasadas por «Abrir con» (o arrastradas sobre el programa).</summary>
+        static readonly string[] ImageExts = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".heic" };
+        public static readonly string[] VideoExts = { ".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".wmv" };
+
+        /// <summary>Imágenes y videos pasados por «Abrir con» (o arrastrados sobre el programa).</summary>
         public static List<string> FilesToOpen(string[] args)
         {
-            var exts = new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".heic" };
-            return args.Where(a => !a.StartsWith("--") && File.Exists(a) && exts.Contains(Path.GetExtension(a).ToLowerInvariant())).ToList();
+            return args.Where(a => !a.StartsWith("--") && File.Exists(a)
+                && (ImageExts.Contains(Path.GetExtension(a).ToLowerInvariant()) || VideoExts.Contains(Path.GetExtension(a).ToLowerInvariant()))).ToList();
+        }
+
+        /// <summary>Los videos se abren en el editor de video; las imágenes para anotar.</summary>
+        public static void OpenAny(string f)
+        {
+            if (VideoExts.Contains(Path.GetExtension(f).ToLowerInvariant())) VideoEditorWindow.Open(f);
+            else ProjectStore.Open(f);
         }
 
         [STAThread]
@@ -121,7 +131,7 @@ namespace CapturaDeL
             }
             bool opening = Program.PendingOpen.Count > 0;
             if (!Settings.Current.Onboarded && !Program.Args.Contains("--bandeja") && !opening) OnboardingWindow.ShowWindow();
-            foreach (var f in Program.PendingOpen) ProjectStore.Open(f);
+            foreach (var f in Program.PendingOpen) Program.OpenAny(f);
             ListenForSecondInstance();
         }
 
@@ -140,7 +150,7 @@ namespace CapturaDeL
                         {
                             string[] files = Array.Empty<string>();
                             try { files = File.ReadAllLines(pending); File.Delete(pending); } catch { }
-                            foreach (var f in files.Where(File.Exists)) ProjectStore.Open(f);
+                            foreach (var f in files.Where(File.Exists)) Program.OpenAny(f);
                             if (files.Length > 0) return;
                         }
                         PreferencesWindow.ShowPane();

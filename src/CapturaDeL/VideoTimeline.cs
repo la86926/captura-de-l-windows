@@ -46,6 +46,42 @@ namespace CapturaDeL
         public VideoTransition Copy() => (VideoTransition)MemberwiseClone();
     }
 
+    /// <summary>Música de fondo: un trozo de un archivo de audio puesto en la línea de tiempo, con su volumen y sus fundidos.</summary>
+    public class VideoMusic
+    {
+        public string Path;
+        public double Duration;           // lo que dura el archivo
+        public double Position;           // dónde empieza en el video
+        public double SrcStart;           // desde qué segundo del archivo
+        public double SrcEnd;
+        public double Volume = 0.8;       // 0…1
+        public double FadeIn = 0.5, FadeOut = 1.5;
+        public double Length => SrcEnd - SrcStart;
+        public double End => Position + Length;
+        /// <summary>Lo que suena de verdad (no pasa del final del video).</summary>
+        public double VisibleEnd(double total) => Math.Min(End, total);
+        /// <summary>Fundidos de entrada y salida que caben en lo que suena.</summary>
+        public (double fin, double fout) Ramps(double total)
+        {
+            double len = Math.Max(0.02, VisibleEnd(total) - Position);
+            double fi = Math.Max(0, FadeIn), fo = Math.Max(0, FadeOut);
+            if (fi + fo > len) { double k = len / (fi + fo); fi *= k; fo *= k; }
+            return (fi, fo);
+        }
+        /// <summary>Volumen en t (con sus fundidos); 0 fuera de la música.</summary>
+        public double VolumeAt(double t, double total)
+        {
+            double e = VisibleEnd(total);
+            if (t < Position || t >= e) return 0;
+            var (fi, fo) = Ramps(total);
+            double k = 1;
+            if (fi > 0.01 && t < Position + fi) k = (t - Position) / fi;
+            if (fo > 0.01 && t > e - fo) k = Math.Min(k, (e - t) / fo);
+            return Volume * Math.Max(0, Math.Min(1, k));
+        }
+        public VideoMusic Copy() => (VideoMusic)MemberwiseClone();
+    }
+
     /// <summary>Herramienta de la línea de tiempo: ninguna (elegir y mover) o recortar (jalar los bordes).</summary>
     public enum TimelineTool { None, Trim }
 
@@ -56,12 +92,18 @@ namespace CapturaDeL
         public List<VideoTransition> Transitions = new List<VideoTransition>();
         public TimelineTool Tool = TimelineTool.None;
         public Guid? Selected, SelectedTransition;
+        public VideoMusic Music;
+        public bool MusicSelected;
+        /// <summary>Forma de onda de la música (picos 0…1, PeaksPerSecond por segundo del archivo).</summary>
+        public float[] MusicPeaks = Array.Empty<float>();
+        public string MusicPeaksPath;
+        public const double PeaksPerSecond = 20;
         public double SourceDuration = 1;
         public List<BitmapSource> Thumbs = new List<BitmapSource>();
         public int ThumbCount = 1;
         /// <summary>Los trozos cambiaron de verdad (al soltar): se rehace lo que se ve.</summary>
         public event Action Committed;
-        readonly List<(List<VideoSegment>, List<VideoTransition>)> undo = new List<(List<VideoSegment>, List<VideoTransition>)>();
+        readonly List<(List<VideoSegment>, List<VideoTransition>, VideoMusic)> undo = new List<(List<VideoSegment>, List<VideoTransition>, VideoMusic)>();
         public static readonly double[] Speeds = { 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4 };
         public static string SpeedText(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
@@ -88,13 +130,13 @@ namespace CapturaDeL
 
         /// <summary>¿Quedó igual que el video original (sin cortes, huecos, velocidad, congelados ni transiciones)?</summary>
         public bool IsOriginal => Segments.Count == 1 && Segments[0].Position < 0.001 && Segments[0].SrcStart < 0.001 && Math.Abs(Segments[0].SrcEnd - SourceDuration) < 0.02
-            && Segments[0].FreezeAt == null && Math.Abs(Segments[0].Speed - 1) < 0.001 && ActiveTransitions().Count == 0;
+            && Segments[0].FreezeAt == null && Math.Abs(Segments[0].Speed - 1) < 0.001 && ActiveTransitions().Count == 0 && Music == null;
 
         public void Commit() => Committed?.Invoke();
 
         public void Snapshot()
         {
-            undo.Add((Segments.Select(s => s.Copy()).ToList(), Transitions.Select(t => t.Copy()).ToList()));
+            undo.Add((Segments.Select(s => s.Copy()).ToList(), Transitions.Select(t => t.Copy()).ToList(), Music?.Copy()));
             if (undo.Count > 60) undo.RemoveAt(0);
         }
 
@@ -102,9 +144,9 @@ namespace CapturaDeL
         public bool Undo()
         {
             if (undo.Count == 0) return false;
-            (Segments, Transitions) = undo[undo.Count - 1];
+            (Segments, Transitions, Music) = undo[undo.Count - 1];
             undo.RemoveAt(undo.Count - 1);
-            Selected = null; SelectedTransition = null;
+            Selected = null; SelectedTransition = null; MusicSelected = false;
             Commit();
             return true;
         }
@@ -198,6 +240,14 @@ namespace CapturaDeL
 
         public bool DeleteSelected()
         {
+            if (MusicSelected && Music != null)
+            {
+                Snapshot();
+                Music = null;
+                MusicSelected = false;
+                Commit();
+                return true;
+            }
             if (SelectedTransition != null)
             {
                 Snapshot();
@@ -316,6 +366,8 @@ namespace CapturaDeL
             string ci(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
             int w = Math.Max(2, (int)Math.Round(videoSize.Width) / 2 * 2), h = Math.Max(2, (int)Math.Round(videoSize.Height) / 2 * 2);
             bool audio = !mute && await Task.Run(() => HasAudio(input)).ConfigureAwait(false);
+            double tot = Total;
+            var mus = Music != null && File.Exists(Music.Path) && Music.Position < tot - 0.05 ? Music : null;
             var f = new StringBuilder();
             var parts = new StringBuilder();
             int n = 0;
@@ -364,9 +416,52 @@ namespace CapturaDeL
                 cursor = Math.Max(cursor, s.End);
             }
             f.Append(parts).Append($"concat=n={n}:v=1:a={(audio ? 1 : 0)}[vo]" + (audio ? "[ao]" : ""));
-            string maps = audio ? "-map \"[vo]\" -map \"[ao]\" -c:a aac -b:a 160k" : "-map \"[vo]\" -an";
-            var r = await FFmpeg.RunAsync($"-hide_banner -y -i \"{input}\" -filter_complex \"{f}\" {maps} {FFmpeg.EncoderArgs()} \"{output}\"").ConfigureAwait(false);
+            string aout = audio ? "[ao]" : null;
+            if (mus != null)
+            {
+                // Música de fondo: su trozo, con su volumen y sus fundidos, puesta en su lugar y mezclada con el audio del video.
+                double len = Math.Min(mus.Length, tot - mus.Position);
+                var (mfi, mfo) = mus.Ramps(tot);
+                long ms = (long)Math.Round(mus.Position * 1000);
+                f.Append($";[1:a]atrim=start={ci(mus.SrcStart)}:duration={ci(len)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={ci(mus.Volume)}");
+                if (mfi > 0.01) f.Append($",afade=t=in:st=0:d={ci(mfi)}");
+                if (mfo > 0.01) f.Append($",afade=t=out:st={ci(Math.Max(0, len - mfo))}:d={ci(mfo)}");
+                if (ms > 0) f.Append($",adelay={ms}|{ms}");
+                f.Append($",apad=whole_dur={ci(tot)},atrim=duration={ci(tot)}[mus]");
+                if (audio) { f.Append(";[ao][mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am]"); aout = "[am]"; }
+                else aout = "[mus]";
+            }
+            string maps = aout != null ? $"-map \"[vo]\" -map \"{aout}\" -c:a aac -b:a 160k" : "-map \"[vo]\" -an";
+            string musIn = mus != null ? $" -i \"{mus.Path}\"" : "";
+            var r = await FFmpeg.RunAsync($"-hide_banner -y -i \"{input}\"{musIn} -filter_complex \"{f}\" {maps} {FFmpeg.EncoderArgs()} \"{output}\"").ConfigureAwait(false);
             return r.code == 0 && File.Exists(output) ? output : null;
+        }
+
+        /// <summary>Forma de onda de la música: el pico de cada 1/20 s del archivo.</summary>
+        public static float[] ReadPeaks(string file)
+        {
+            string raw = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Captura de L", "onda-" + Guid.NewGuid().ToString("N") + ".raw");
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(raw));
+                var r = FFmpeg.Run($"-hide_banner -y -i \"{file}\" -vn -ac 1 -ar 8000 -f s16le \"{raw}\"");
+                if (r.code != 0 || !File.Exists(raw)) return Array.Empty<float>();
+                var bytes = File.ReadAllBytes(raw);
+                int per = (int)(8000 / PeaksPerSecond);
+                var peaks = new List<float>();
+                int cur = 0, n = 0;
+                for (int i = 0; i + 1 < bytes.Length; i += 2)
+                {
+                    int v = Math.Abs((int)BitConverter.ToInt16(bytes, i));
+                    if (v > cur) cur = v;
+                    if (++n == per) { peaks.Add(cur / 32768f); cur = 0; n = 0; }
+                }
+                if (n > 0) peaks.Add(cur / 32768f);
+                float mx = Math.Max(0.05f, peaks.Count == 0 ? 1 : peaks.Max());
+                return peaks.Select(x => Math.Min(1, x / mx)).ToArray();
+            }
+            catch { return Array.Empty<float>(); }
+            finally { try { File.Delete(raw); } catch { } }
         }
 
         /// <summary>Miniaturas para la pista del video (a lo largo del original, a intervalos iguales).</summary>
@@ -399,9 +494,13 @@ namespace CapturaDeL
 
         double zoom = 1;          // 1 = todo el video a la vista
         double scrollT;           // segundo que se ve en el borde izquierdo
-        const double Inset = 8, RulerH = 20, TrackY = 24, TrackH = 46, LaneY0 = 78, LaneH = 18;
+        const double Inset = 8, RulerH = 20, TrackY = 24, TrackH = 46, LaneH = 18, MusicY = 76, MusicH = 24;
+        /// <summary>Las filas de anotaciones van debajo del video (y de la música, si hay).</summary>
+        double LaneY0 => cut.Music == null ? 78 : MusicY + MusicH + 6;
 
-        enum DragKind { None, Playhead, SegMove, SegTrim, Mark, Transition, TransitionMove }
+        enum DragKind { None, Playhead, SegMove, SegTrim, Mark, Transition, TransitionMove, Music }
+        int musicPart;
+        VideoMusic musicOrig;
         VideoTransition dragTr;
         double dragTrAt, dragTrGrab;
         double? moveTrT;          // transición que se arrastra a otro corte: dónde va
@@ -411,6 +510,29 @@ namespace CapturaDeL
         static readonly Color MarkColor = Color.FromRgb(0x7D, 0xC7, 0xF5);
         static readonly Color ZoomColor = Color.FromRgb(0x99, 0xD6, 0x85);
         static readonly Color TransitionColor = Color.FromRgb(0x33, 0xA8, 0x9E);
+        static readonly Color MusicColor = Color.FromRgb(0xC2, 0xA3, 0xF2);
+
+        Rect MusicRect(VideoMusic m)
+        {
+            double x0 = X(m.Position), x1 = Math.Max(x0 + 8, X(m.VisibleEnd(Total)));
+            return new Rect(x0, MusicY, x1 - x0, MusicH);
+        }
+
+        /// <summary>Música bajo el puntero: 0 = el medio, 1/2 = sus puntas, 3/4 = tiradores de los fundidos; -1 = nada.</summary>
+        int MusicHit(Point p)
+        {
+            var m = cut.Music;
+            if (m == null) return -1;
+            var r = MusicRect(m);
+            var rr = r; rr.Inflate(6, 2);
+            if (!rr.Contains(p)) return -1;
+            if (Math.Abs(p.X - r.Left) <= 7) return 1;
+            if (Math.Abs(p.X - r.Right) <= 7) return 2;
+            var (fi, fo) = m.Ramps(Total);
+            if (Math.Abs(p.X - (r.Left + fi * Pps)) <= 5) return 3;
+            if (Math.Abs(p.X - (r.Right - fo * Pps)) <= 5) return 4;
+            return 0;
+        }
 
         Rect TransitionRect(double at, double d)
         {
@@ -450,7 +572,7 @@ namespace CapturaDeL
         }
 
         int Lanes => Math.Min(marks.Marks.Count, 4);
-        protected override Size MeasureOverride(Size s) => new Size(0, Lanes > 0 ? LaneY0 + Lanes * LaneH + 2 : TrackY + TrackH + 6);
+        protected override Size MeasureOverride(Size s) => new Size(0, Lanes > 0 ? LaneY0 + Lanes * LaneH + 2 : (cut.Music == null ? TrackY + TrackH + 6 : MusicY + MusicH + 6));
 
         double Total => cut.Total;
         double W => Math.Max(1, ActualWidth - Inset * 2);
@@ -588,6 +710,49 @@ namespace CapturaDeL
                 dc.DrawLine(pen, new Point(cx - 5, cy - 4), new Point(cx, cy)); dc.DrawLine(pen, new Point(cx, cy), new Point(cx - 5, cy + 4));
                 dc.DrawLine(pen, new Point(cx + 5, cy - 4), new Point(cx, cy)); dc.DrawLine(pen, new Point(cx, cy), new Point(cx + 5, cy + 4));
             }
+            // Música de fondo (lila), con su forma de onda y sus fundidos.
+            if (cut.Music != null)
+            {
+                var m = cut.Music;
+                var r = MusicRect(m);
+                bool msel = cut.MusicSelected;
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(msel ? 255 : 205), MusicColor.R, MusicColor.G, MusicColor.B)), null, r, 6, 6);
+                dc.PushClip(new RectangleGeometry(r, 6, 6));
+                if (cut.MusicPeaks.Length > 0 && cut.MusicPeaksPath == m.Path)
+                {
+                    var wave = Theme.Brush(0x6B4DB3, 140);
+                    double mid = r.Top + r.Height / 2, amp = (r.Height - 6) / 2;
+                    for (double xx = Math.Max(r.Left, 0); xx < Math.Min(r.Right, ActualWidth); xx += 2)
+                    {
+                        double src = m.SrcStart + (xx - r.Left) / Pps;
+                        int i = (int)(src * VideoCutModel.PeaksPerSecond);
+                        double v = i >= 0 && i < cut.MusicPeaks.Length ? cut.MusicPeaks[i] : 0;
+                        double hh = Math.Max(1, v * amp);
+                        dc.DrawRectangle(wave, null, new Rect(xx, mid - hh, 1.4, hh * 2));
+                    }
+                }
+                var (mfi, mfo) = m.Ramps(Total);
+                double mxi = Math.Min(r.Right, r.Left + mfi * Pps), mxo = Math.Max(r.Left, r.Right - mfo * Pps);
+                var mshade = Theme.Brush(0x000000, 36);
+                dc.DrawRectangle(mshade, null, new Rect(r.Left, r.Top, mxi - r.Left, r.Height));
+                dc.DrawRectangle(mshade, null, new Rect(mxo, r.Top, r.Right - mxo, r.Height));
+                var mpen = new Pen(Theme.Brush(0x000000, 115), 1.2);
+                dc.DrawLine(mpen, new Point(r.Left, r.Bottom), new Point(mxi, r.Top));
+                dc.DrawLine(mpen, new Point(mxo, r.Top), new Point(r.Right, r.Bottom));
+                foreach (double hx in new[] { mxi, mxo })
+                    if (hx > r.Left + 3 && hx < r.Right - 3) dc.DrawRoundedRectangle(Theme.Brush(0x000000, 153), null, new Rect(hx - 1.25, r.Top + 2, 2.5, r.Height - 4), 1, 1);
+                dc.Pop();
+                if (r.Width > 60)
+                {
+                    var ft = new FormattedText("♪ " + System.IO.Path.GetFileNameWithoutExtension(m.Path) + "  " + (int)Math.Round(m.Volume * 100) + "%",
+                        CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+                        9.5, Theme.Brush(0x000000, 180), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                    double tx = Math.Max(r.Left + 8, Math.Min(r.Right - ft.Width - 8, Inset + 4));
+                    if (ft.Width < r.Width - 16) dc.DrawText(ft, new Point(tx, r.Top + 1));
+                }
+                dc.DrawRoundedRectangle(null, new Pen(msel ? Brushes.White : Theme.Brush(0x000000, 77), msel ? 2 : 1), r, 6, 6);
+                if (r.Width > 16) DrawBrackets(dc, r, msel ? (Brush)Theme.Accent : Brushes.White);
+            }
             // Anotaciones (cada una en su fila).
             for (int i = 0; i < marks.Marks.Count; i++)
             {
@@ -723,6 +888,7 @@ namespace CapturaDeL
         {
             if (p.Y < RulerH) return true;
             if (Math.Abs(p.X - X(marks.Current)) > 5) return false;
+            if (MusicHit(p) > 0) return false;
             return !(OnTrack(p) && (Edge(p, out _) != null || TransitionHit(p, out _, out _) != null));
         }
 
@@ -754,6 +920,19 @@ namespace CapturaDeL
             CaptureMouse();
             e.Handled = true;
             if (OnPlayhead(p)) { drag = DragKind.Playhead; SeekTo(tp); return; }
+            int mpart = MusicHit(p);
+            if (mpart >= 0)
+            {
+                cut.MusicSelected = true; cut.Selected = null; cut.SelectedTransition = null; marks.Selected = null;
+                musicOrig = cut.Music.Copy();
+                // Si la música pasa del final del video, su fin se toma donde se ve.
+                if (mpart == 2 && musicOrig.End > Total) musicOrig.SrcEnd = musicOrig.SrcStart + (Total - musicOrig.Position);
+                drag = DragKind.Music; musicPart = mpart;
+                marks.Notify();
+                InvalidateVisual();
+                return;
+            }
+            cut.MusicSelected = false;
             if (OnTrack(p))
             {
                 // Transición: se elige; sus puntas se jalan para alargarla o acortarla.
@@ -812,6 +991,37 @@ namespace CapturaDeL
             if (drag == DragKind.None || e.LeftButton != MouseButtonState.Pressed) { Hover(p); return; }
             switch (drag)
             {
+                case DragKind.Music:
+                {
+                    if (!moved) { cut.Snapshot(); moved = true; }
+                    var o = musicOrig;
+                    var m = cut.Music;
+                    if (m == null) break;
+                    double d = tp - downT;
+                    switch (musicPart)
+                    {
+                        case 0:
+                        {
+                            // Se pega al inicio y al cabezal.
+                            double pos = Math.Max(0, o.Position + d), snap = 8 / Pps;
+                            foreach (var target in new[] { 0, marks.Current }) if (Math.Abs(pos - target) < snap) pos = target;
+                            m.Position = pos;
+                            break;
+                        }
+                        case 1:
+                        {
+                            double ns = Math.Min(Math.Max(0, o.SrcStart + d), o.SrcEnd - 0.3);
+                            if (o.Position + (ns - o.SrcStart) < 0) ns = o.SrcStart - o.Position;
+                            m.SrcStart = ns; m.Position = o.Position + (ns - o.SrcStart);
+                            break;
+                        }
+                        case 2: m.SrcEnd = Math.Min(o.Duration, Math.Max(o.SrcStart + 0.3, o.SrcEnd + d)); break;
+                        case 3: m.FadeIn = Math.Max(0, Math.Min(tp - o.Position, o.VisibleEnd(Total) - o.Position - o.FadeOut)); break;
+                        default: m.FadeOut = Math.Max(0, Math.Min(o.VisibleEnd(Total) - tp, o.VisibleEnd(Total) - o.Position - o.FadeIn)); break;
+                    }
+                    marks.Notify();
+                    break;
+                }
                 case DragKind.Playhead:
                     SeekTo(tp);
                     break;
@@ -934,7 +1144,7 @@ namespace CapturaDeL
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
-            if ((drag == DragKind.SegMove || drag == DragKind.SegTrim || drag == DragKind.Transition) && moved) cut.Commit();
+            if ((drag == DragKind.SegMove || drag == DragKind.SegTrim || drag == DragKind.Transition || drag == DragKind.Music) && moved) cut.Commit();
             if (drag == DragKind.TransitionMove && moveTrTarget.HasValue && dragTr != null && dragTr.After != moveTrTarget.Value)
             {
                 cut.Snapshot();
@@ -949,7 +1159,9 @@ namespace CapturaDeL
         void Hover(Point p)
         {
             if (drag == DragKind.None) trimLineX = null;
+            int mh = MusicHit(p);
             if (OnPlayhead(p)) Cursor = Cursors.SizeWE;
+            else if (mh >= 0) Cursor = mh == 1 ? MarkCursors.Trim(true) : mh == 2 ? MarkCursors.Trim(false) : mh >= 3 ? Cursors.SizeWE : Cursors.SizeAll;
             else if (OnTrack(p) && TransitionHit(p, out _, out int tp2) != null) Cursor = tp2 == 0 ? Cursors.SizeAll : Cursors.SizeWE;
             else if (OnTrack(p) && Edge(p, out bool left) is VideoSegment es)
             {

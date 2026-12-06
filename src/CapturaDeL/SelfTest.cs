@@ -674,6 +674,26 @@ namespace CapturaDeL
                         Check(cm.ActiveTransitions().Count == 1 && Math.Abs(cm.ActiveTransitions()[0].at - otro.at) < 0.01, "arrastrar la transición a otro corte");
                     }
                     cm.Undo(); cm.Undo(); cm.Undo();
+                    // Música de fondo: un tono de prueba puesto desde el segundo 0.5, mezclado y del largo del video.
+                    string tono = Path.Combine(dir, "tono.mp3");
+                    FFmpeg.Run($"-hide_banner -y -f lavfi -i sine=frequency=440:duration=6 -c:a libmp3lame \"{tono}\"");
+                    if (!File.Exists(tono)) FFmpeg.Run($"-hide_banner -y -f lavfi -i sine=frequency=440:duration=6 \"{Path.ChangeExtension(tono, ".wav")}\"");
+                    if (!File.Exists(tono)) tono = Path.ChangeExtension(tono, ".wav");
+                    var pk = VideoCutModel.ReadPeaks(tono);
+                    Check(pk.Length > 50, $"forma de onda de la música ({pk.Length} picos)");
+                    cm.Snapshot();
+                    cm.Music = new VideoMusic { Path = tono, Duration = 6, Position = 0.5, SrcStart = 1, SrcEnd = 5, Volume = 0.6, FadeIn = 0.3, FadeOut = 0.5 };
+                    Check(!cm.IsOriginal && Math.Abs(cm.Music.VolumeAt(0.5 + 0.15, cm.Total) - 0.3) < 0.01 && cm.Music.VolumeAt(0.2, cm.Total) == 0, "volumen y fundido de la música");
+                    string conMusica = Path.Combine(dir, "prueba-musica.mp4");
+                    double expM = cm.Total;
+                    var mres = cm.Build(srcA, conMusica, new Size(640, 360), true).GetAwaiter().GetResult();
+                    double md = mres == null ? 0 : FFmpeg.Duration(conMusica);
+                    Check(mres != null && Math.Abs(md - expM) < 0.4 && VideoCutModel.HasAudio(conMusica), $"video con música de fondo, aun sin el audio del video ({md:0.00} s de {expM:0.00} s)");
+                    cm.MusicSelected = true;
+                    Check(cm.DeleteSelected() && cm.Music == null && cm.Undo() && cm.Music != null, "quitar la música y deshacer");
+                    cm.Undo();
+                    Check(cm.Music == null, "deshacer hasta antes de la música");
+                    Check(Program.FilesToOpen(new[] { conMusica }).Count == 1, "«Abrir con» acepta videos");
                     // Cámara del zoom: entra suave, viaja al zoom pegado y vuelve suave.
                     var cam = new VideoMarksModel { VideoSize = new Size(640, 360), Duration = 4 };
                     cam.Marks.Add(new VideoMark { Kind = VideoMarkKind.Zoom, Start = new Point(0, 0), End = new Point(320, 180), From = 0.5, To = 1.5, Fade = 0.4 });
