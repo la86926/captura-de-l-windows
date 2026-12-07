@@ -218,6 +218,13 @@ namespace CapturaDeL
                 body.Children.Add(EditorWindow.HexRow(targetBox ? a.BoxColor : a.Color, c => m.CopyHex(c)));
             }
             Sliders(a);
+            if (ToolInfo.HasShadow(a.Tool))
+            {
+                // Sombra: quitarla o ponerla, y cuánta (100 % = la de siempre).
+                bool sh = a.Shadow > 0.01;
+                body.Children.Add(ToggleRow(sh, "shadow", "Sombra", () => { EnsureSelected(); m.SetShadow(sh ? 0 : 1); Rebuild(); }));
+                if (sh) body.Children.Add(PaletteSlider("shadow", "Cantidad", 0, 2, a.Shadow, v => { EnsureSelected(); m.SetShadow(v); }, percent: true));
+            }
             if (a.CanScale && a.Tool != Tool.Magnifier)
             {
                 var r = m.ShapeSizeRange;
@@ -589,7 +596,7 @@ namespace CapturaDeL
         }
 
         /// <summary>Deslizador con su ícono y su nombre (los mismos de la barra de arriba).</summary>
-        FrameworkElement PaletteSlider(string icon, string title, double min, double max, double value, Action<double> set, bool count = false)
+        FrameworkElement PaletteSlider(string icon, string title, double min, double max, double value, Action<double> set, bool count = false, bool percent = false)
         {
             var sp = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
             var head = new DockPanel();
@@ -599,15 +606,16 @@ namespace CapturaDeL
             t.Margin = new Thickness(6, 0, 0, 0);
             head.Children.Add(t);
             TextBlock val = null;
-            if (count)
+            string Fmt(double v) => percent ? (int)Math.Round(v * 100) + "%" : ((int)Math.Round(v)).ToString();
+            if (count || percent)
             {
-                val = UI.Text(((int)Math.Round(value)).ToString(), 11, FontWeights.SemiBold, Theme.TextMain);
+                val = UI.Text(Fmt(value), 11, FontWeights.SemiBold, Theme.TextMain);
                 val.HorizontalAlignment = HorizontalAlignment.Right;
                 DockPanel.SetDock(val, Dock.Right);
                 head.Children.Insert(0, val);
             }
             sp.Children.Add(head);
-            var s = UI.Slider(min, max, Math.Max(min, Math.Min(max, value)), v => { set(v); if (val != null) val.Text = ((int)Math.Round(v)).ToString(); }, InnerWidth);
+            var s = UI.Slider(min, max, Math.Max(min, Math.Min(max, value)), v => { set(v); if (val != null) val.Text = Fmt(v); }, InnerWidth);
             if (count) { s.IsSnapToTickEnabled = true; s.TickFrequency = 1; }
             s.Margin = new Thickness(0, 4, 0, 0);
             s.PreviewMouseDown += (o, e) => interacting = true;
