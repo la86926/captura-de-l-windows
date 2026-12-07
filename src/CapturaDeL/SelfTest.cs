@@ -383,6 +383,15 @@ namespace CapturaDeL
                 m.SelectOnly(green.Id); m.CopyStyle();
                 m.SelectOnly(red.Id); m.PasteStyle();
                 Check(m.Annotations.First(x => x.Id == red.Id).Color == green.Color, "pegar estilo");
+                // Sombra de cada elemento: por defecto la de siempre; se quita y se guarda en el proyecto.
+                Check(red.Shadow == 1 && EditorRender.AnnotationVisual(red, m, true).Effect != null, "los elementos traen su sombra");
+                m.SelectOnly(red.Id); m.SetShadow(0, true);
+                var redNow = m.Annotations.First(x => x.Id == red.Id);
+                Check(redNow.Shadow == 0 && EditorRender.AnnotationVisual(redNow, m, true).Effect == null, "quitar la sombra de un elemento");
+                Check(AnnotationData.From(redNow).ToAnnotation().Shadow == 0, "la sombra se guarda en el proyecto");
+                m.Undo();
+                Check(m.Annotations.First(x => x.Id == red.Id).Shadow == 1, "deshacer la sombra");
+                m.SetShadow(1);
                 // Tamaño de las figuras.
                 var poly = m.Annotations.First(x => x.Tool == Tool.Polygon);
                 m.SelectOnly(poly.Id);

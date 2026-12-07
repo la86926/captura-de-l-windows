@@ -42,6 +42,8 @@ namespace CapturaDeL
             _ => "image",
         };
 
+        /// <summary>Elementos que llevan sombra (se puede quitar o cambiar desde la barra de arriba o el clic derecho).</summary>
+        public static bool HasShadow(Tool t) => !(t is Tool.Select or Tool.Pixelate or Tool.Spotlight or Tool.Highlighter or Tool.TextGrab or Tool.Eyedropper);
         public static bool UsesWidth(Tool t) => t is Tool.Rect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Arrow or Tool.Pencil or Tool.Highlighter or Tool.Counter or Tool.Magnifier;
         public static bool UsesColor(Tool t) => !(t is Tool.Select or Tool.Pixelate or Tool.Spotlight or Tool.Image or Tool.TextGrab or Tool.Eyedropper);
         public static bool CanFill(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star;
@@ -171,6 +173,7 @@ namespace CapturaDeL
         public bool Locked;           // bloqueado: no se mueve ni se elige con un clic
         public string FontName;       // texto: tipo de letra (null = el del estilo)
         public Rect? ImageCrop;       // imagen: parte visible (0…1 de la imagen original; null = toda)
+        public double Shadow = 1;     // sombra: 0 = sin sombra, 1 = la de siempre, 2 = el doble
 
         /// <summary>La imagen tal como se ve (con su recorte).</summary>
         public BitmapSource VisibleImage
@@ -616,6 +619,7 @@ namespace CapturaDeL
             if (a == null) return;
             if (ToolInfo.UsesColor(a.Tool)) Color = a.Color;
             if (ToolInfo.UsesWidth(a.Tool)) WidthPt = Math.Round(a.Width / Scale, 1);
+            if (ToolInfo.HasShadow(a.Tool)) ObjShadow = a.Shadow;
             switch (a.Tool)
             {
                 case Tool.Text:
@@ -1074,6 +1078,8 @@ namespace CapturaDeL
         // Opciones (también se aplican a los elementos elegidos)
         public Color Color = Theme.Hex(0xFF2D2D);
         public double WidthPt = 3;
+        /// <summary>Sombra de los elementos (0 = sin sombra, 1 = la de siempre, 2 = el doble). No se guarda: cada editor empieza con la de siempre.</summary>
+        public double ObjShadow = 1;
         public double FontSizePt = 24;
         public ArrowStyle ArrowStyle = ArrowStyle.Standard;
         public TextStyle TextStyle = TextStyle.Standard;
@@ -1241,6 +1247,7 @@ namespace CapturaDeL
                 Radius = (t == Tool.Rect || t == Tool.FilledRect ? RectRadius : SpotRadius) * Scale,
                 CounterStyle = CounterStyle, Zoom = MagnifierZoom,
                 Sides = (int)Math.Round(t == Tool.Star ? StarPoints : PolygonSides), StarRatio = StarRatio,
+                Shadow = ObjShadow,
             };
             if (t == Tool.Text) { a.BoxRound = TextBoxRound; a.BoxColor = TextBoxColor; a.OutlineSize = TextOutline; a.FontName = TextFontName; }
             if (t == Tool.Pencil || t == Tool.Highlighter) a.Points.Add(p);
@@ -1415,6 +1422,18 @@ namespace CapturaDeL
         }
 
         public void SetColor(Color c) { Color = c; ApplyToSelected(a => { if (ToolInfo.UsesColor(a.Tool)) a.Color = c; }); }
+        /// <summary>Sombra de los elegidos y de los nuevos. Desde la ventanita de la barra no se rearma la barra (se cerraría al arrastrar).</summary>
+        public void SetShadow(double k, bool refreshBar = false)
+        {
+            ObjShadow = Math.Max(0, Math.Min(2, k));
+            var list = SelectedAnnotations().Where(a => ToolInfo.HasShadow(a.Tool)).ToList();
+            if (list.Count > 0)
+            {
+                PushUndoCoalesced("shadow");
+                foreach (var a in list) a.Shadow = ObjShadow;
+            }
+            if (refreshBar) NotifyOptions(); else Changed?.Invoke();
+        }
         public void SetWidth(double w) { WidthPt = w; ApplyToSelected(a => { if (ToolInfo.UsesWidth(a.Tool)) a.Width = w * Scale; }, "width"); }
         public void SetFontSize(double f) { FontSizePt = f; ApplyToSelected(a => { if (a.Tool is Tool.Text or Tool.Formula) a.FontSize = f * Scale; }); }
         public void SetCounterArrows(bool on) { CounterArrows = on; NotifyOptions(); }
@@ -1579,6 +1598,7 @@ namespace CapturaDeL
                 }
                 if (ToolInfo.UsesColor(a.Tool) && ToolInfo.UsesColor(s.Tool)) a.Color = s.Color;
                 if (ToolInfo.UsesWidth(a.Tool) && ToolInfo.UsesWidth(s.Tool)) a.Width = s.Width;
+                if (ToolInfo.HasShadow(a.Tool) && ToolInfo.HasShadow(s.Tool)) a.Shadow = s.Shadow;
                 if (ToolInfo.CanFill(a.Tool) && ToolInfo.CanFill(s.Tool))
                 {
                     bool sf = s.Tool == Tool.FilledRect || s.Filled;
@@ -1814,7 +1834,7 @@ namespace CapturaDeL
             if (d.Tool is Tool.Rect or Tool.FilledRect) d.Tool = s.Tool;
             if (d.CanRotate) d.Rotation = s.Rotation;
             d.Filled = s.Filled; d.Sides = s.Sides; d.StarRatio = s.StarRatio;
-            d.BoxRound = s.BoxRound; d.BoxColor = s.BoxColor; d.OutlineSize = s.OutlineSize; d.Zoom = s.Zoom;
+            d.BoxRound = s.BoxRound; d.BoxColor = s.BoxColor; d.OutlineSize = s.OutlineSize; d.Zoom = s.Zoom; d.Shadow = s.Shadow;
             if (d.IsPolygonal) d.Points = FitShape(s, d.Rect);
             if (d.Tool == Tool.Magnifier && s.Control != null && d.Control == null) { var r = d.Rect; d.Control = new Point(r.X - r.Width * 0.8, r.Bottom + r.Height * 0.5); }
         }

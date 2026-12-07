@@ -61,6 +61,7 @@ namespace CapturaDeL
         public bool Locked { get; set; }
         public string Font { get; set; }
         public double[] ImageCrop { get; set; }
+        public double? Shadow { get; set; }
 
         static double[] P(Point p) => new[] { p.X, p.Y };
         static Point Pt(double[] a) => a != null && a.Length == 2 ? new Point(a[0], a[1]) : new Point();
@@ -74,7 +75,7 @@ namespace CapturaDeL
             Spans = a.Spans.Select(s => s.Clone()).ToList(), Image = a.Image != null ? Convert.ToBase64String(Imaging.EncodePng(a.Image)) : null,
             Rotation = a.Rotation, Hidden = a.Hidden, Sides = a.Sides, StarRatio = a.StarRatio, Filled = a.Filled, BoxRound = a.BoxRound,
             BoxColor = a.BoxColor.HasValue ? Theme.ToHex(a.BoxColor.Value) : null, OutlineSize = a.OutlineSize, Zoom = a.Zoom,
-            Group = a.GroupId?.ToString(), Locked = a.Locked, Font = a.FontName,
+            Group = a.GroupId?.ToString(), Locked = a.Locked, Font = a.FontName, Shadow = a.Shadow,
             ImageCrop = a.ImageCrop.HasValue ? new[] { a.ImageCrop.Value.X, a.ImageCrop.Value.Y, a.ImageCrop.Value.Width, a.ImageCrop.Value.Height } : null,
         };
 
@@ -90,7 +91,7 @@ namespace CapturaDeL
                 StarRatio = StarRatio <= 0 ? 0.5 : StarRatio, Filled = Filled, BoxRound = BoxRound,
                 BoxColor = string.IsNullOrEmpty(BoxColor) ? (System.Windows.Media.Color?)null : Theme.FromHexString(BoxColor), OutlineSize = OutlineSize,
                 Zoom = Zoom <= 0 ? 2.5 : Zoom, GroupId = Guid.TryParse(Group, out var g) ? g : (Guid?)null, Locked = Locked,
-                FontName = string.IsNullOrEmpty(Font) ? null : Font,
+                FontName = string.IsNullOrEmpty(Font) ? null : Font, Shadow = Shadow ?? 1,
                 ImageCrop = ImageCrop != null && ImageCrop.Length == 4 ? new Rect(ImageCrop[0], ImageCrop[1], ImageCrop[2], ImageCrop[3]) : (Rect?)null,
             };
             if (Enum.TryParse(TextStyle, out CapturaDeL.TextStyle ts)) a.TextStyle = ts;

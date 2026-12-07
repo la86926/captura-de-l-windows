@@ -724,8 +724,38 @@ namespace CapturaDeL
                 val.Width = 34;
                 Add(Labeled("size", WideSlider(r.min, r.max, M.ShapeSize, v => { M.SetShapeSize(v); val.Text = ((int)Math.Round(v)).ToString(); }, 110), val));
             }
+            if (ToolInfo.HasShadow(t)) Add(ShadowButton());
             if (sel != null && sel.CanRotate) Add(RotationField(sel));
             if (M.AlignCount >= 2) Add(AlignButton());
+        }
+
+        /// <summary>Sombra del elemento: interruptor y cuánta (0 = sin sombra, 100 % = la de siempre).</summary>
+        Button ShadowButton()
+        {
+            var ic = Icons.Make("shadow", 15, M.ObjShadow > 0.01 ? Theme.TextMain : Theme.TextSoft);
+            var b = Flat(Face(ic), double.NaN, 30, Theme.Brush(0x000000, 15));
+            ((FrameworkElement)b.Content).Margin = new Thickness(8, 0, 8, 0);
+            b.Click += (s, e) =>
+            {
+                var sp = new StackPanel { Width = 220 };
+                var head = new DockPanel { LastChildFill = true };
+                var val = UI.Text((int)Math.Round(M.ObjShadow * 100) + "%", 12, FontWeights.SemiBold);
+                val.Width = 40; val.TextAlignment = TextAlignment.Right;
+                Slider sl = null;
+                var sw = UI.Switch(M.ObjShadow > 0.01, on => { M.SetShadow(on ? 1 : 0); if (sl != null) sl.Value = M.ObjShadow; val.Text = (int)Math.Round(M.ObjShadow * 100) + "%"; canvas.Redraw(); });
+                DockPanel.SetDock(sw, Dock.Right);
+                head.Children.Add(sw);
+                head.Children.Add(UI.Text("Sombra", 13, FontWeights.SemiBold));
+                sp.Children.Add(head);
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+                sl = UI.Slider(0, 2, M.ObjShadow, v => { M.SetShadow(v); val.Text = (int)Math.Round(v * 100) + "%"; sw.IsChecked = v > 0.01; canvas.Redraw(); }, 170);
+                row.Children.Add(sl);
+                row.Children.Add(val);
+                sp.Children.Add(row);
+                var pop = OpenPopup(b, new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(10), BorderBrush = Theme.Line, BorderThickness = new Thickness(1), Effect = UI.Shadow(16, 0.2, 3), Child = sp });
+                pop.Closed += (o, a2) => M.NotifyOptions();
+            };
+            return b;
         }
 
         // ---------- Tipo de letra ----------

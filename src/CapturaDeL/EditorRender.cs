@@ -233,25 +233,35 @@ namespace CapturaDeL
 
         static bool HasShadow(Tool t) => t is Tool.Rect or Tool.FilledRect or Tool.Ellipse or Tool.Polygon or Tool.Star or Tool.Line or Tool.Counter or Tool.Pencil or Tool.Image or Tool.Stamp or Tool.Formula;
 
+        /// <summary>Sombra escalada por la del elemento (con 1 queda igual que siempre; con 0 no hay).</summary>
+        static DropShadowEffect Soft(double k, double blur, double depth, double opacity)
+        {
+            if (k <= 0.01) return null;
+            return new DropShadowEffect { BlurRadius = blur * (0.5 + 0.5 * k), ShadowDepth = depth * k, Direction = 270, Opacity = Math.Min(0.75, opacity * k), Color = Colors.Black };
+        }
+
         public static DrawingVisual AnnotationVisual(Annotation a, EditorModel m, bool shadows)
         {
             var v = new DrawingVisual();
-            if (shadows && HasShadow(a.Tool))
-                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.Width * 1.6), ShadowDepth = Math.Max(1, a.Width * 0.15), Direction = 270, Opacity = 0.22, Color = Colors.Black };
-            else if (shadows && a.Tool == Tool.Arrow)
+            // Sombra del elemento (barra de arriba o clic derecho › Sombra) y «Dibujar sombra en los objetos» (Ajustes).
+            double k = Math.Max(0, Math.Min(2, a.Shadow));
+            double ks = shadows ? k : 0;
+            if (HasShadow(a.Tool))
+                v.Effect = Soft(ks, Math.Max(3, a.Width * 1.6), Math.Max(1, a.Width * 0.15), 0.22);
+            else if (a.Tool == Tool.Arrow)
             {
                 // Un solo color y una sola pieza; sombra paralela muy sutil (sin relieve).
                 double h = a.ArrowHeadLength;
-                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, h * 0.12), ShadowDepth = Math.Max(1, h * 0.025), Direction = 270, Opacity = 0.16, Color = Colors.Black };
+                v.Effect = Soft(ks, Math.Max(3, h * 0.12), Math.Max(1, h * 0.025), 0.16);
             }
             else if (a.Tool == Tool.Text)
             {
-                if (ToolInfo.HasBox(a.TextStyle)) { if (shadows) v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.FontSize * 0.14), ShadowDepth = 1, Direction = 270, Opacity = 0.14 }; }
-                else if (a.TextStyle == TextStyle.Outlined) { if (shadows) v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.FontSize * 0.12), ShadowDepth = Math.Max(1, a.FontSize * 0.02), Direction = 270, Opacity = 0.22 }; }
-                else v.Effect = new DropShadowEffect { BlurRadius = Math.Max(3, a.FontSize * 0.1), ShadowDepth = 0, Opacity = 0.25 };
+                if (ToolInfo.HasBox(a.TextStyle)) v.Effect = Soft(ks, Math.Max(3, a.FontSize * 0.14), 1, 0.14);
+                else if (a.TextStyle == TextStyle.Outlined) v.Effect = Soft(ks, Math.Max(3, a.FontSize * 0.12), Math.Max(1, a.FontSize * 0.02), 0.22);
+                else v.Effect = Soft(k, Math.Max(3, a.FontSize * 0.1), 0, 0.25);   // halo del texto sin caja
             }
-            else if (shadows && a.Tool == Tool.Magnifier)
-                v.Effect = new DropShadowEffect { BlurRadius = Math.Max(8, a.Rect.Width * 0.08), ShadowDepth = Math.Max(2, a.Rect.Height * 0.02), Direction = 270, Opacity = 0.28 };
+            else if (a.Tool == Tool.Magnifier)
+                v.Effect = Soft(ks, Math.Max(8, a.Rect.Width * 0.08), Math.Max(2, a.Rect.Height * 0.02), 0.28);
             if (a.Tool == Tool.Magnifier)
                 RenderOptions.SetBitmapScalingMode(v, a.Zoom >= 3 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
             using (var dc = v.RenderOpen()) Draw(dc, a, m);

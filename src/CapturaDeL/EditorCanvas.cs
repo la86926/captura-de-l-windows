@@ -171,6 +171,20 @@ namespace CapturaDeL
             Item("Traer al frente", () => { Sel(); m.BringToFront(a.Id); });
             Item("Enviar al fondo", () => { Sel(); m.SendToBack(a.Id); });
             menu.Items.Add(new Separator());
+            // Sombra: sin sombra, suave, normal (la de siempre) o fuerte.
+            if (ToolInfo.HasShadow(a.Tool))
+            {
+                var sh = new MenuItem { Header = "Sombra" };
+                foreach (var (t, v) in new[] { ("Sin sombra", 0.0), ("Suave", 0.5), ("Normal", 1.0), ("Fuerte", 1.6) })
+                {
+                    var it = new MenuItem { Header = t, IsCheckable = true, IsChecked = Math.Abs(a.Shadow - v) < 0.01 };
+                    double vv = v;
+                    it.Click += (s, e) => { Sel(); m.SetShadow(vv, true); SelectionChanged?.Invoke(); Redraw(); };
+                    sh.Items.Add(it);
+                }
+                menu.Items.Add(sh);
+                menu.Items.Add(new Separator());
+            }
             Item("Copiar estilo", () => { Sel(); m.CopyStyle(); });
             if (m.CopiedStyle != null) Item("Pegar estilo", () => { Sel(); m.PasteStyle(); });
             menu.Items.Add(new Separator());
