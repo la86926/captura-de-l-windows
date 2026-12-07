@@ -1,0 +1,10 @@
+Versión: 1.6.3
+Microsoft Windows Server 2025 Datacenter
+COMPILACION: OK
+ffmpeg version N-129609-g8538c65284-20261206 Copyright (c) 2000-2026 the FFmpeg developers
+AUTOPRUEBA: codigo 0
+INSTALADOR: OK
+INSTALACION: OK (menu inicio: True, inicio con Windows: True)
+APP INSTALADA: OK (sigue abierta)
+UNA SOLA INSTANCIA: True
+DESINSTALACION: True
