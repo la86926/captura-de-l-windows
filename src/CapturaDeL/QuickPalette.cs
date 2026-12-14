@@ -217,6 +217,11 @@ namespace CapturaDeL
                 // El código del color, para copiarlo.
                 body.Children.Add(EditorWindow.HexRow(targetBox ? a.BoxColor : a.Color, c => m.CopyHex(c)));
             }
+            if (ToolInfo.UsesWidth(a.Tool) && a.Tool != Tool.Magnifier && a.Tool != Tool.Counter)
+            {
+                // Grosor del trazo, el mismo de la barra de arriba, a la mano.
+                body.Children.Add(PaletteSlider("width", "Grosor", 1, 20, m.WidthPt, v => { EnsureSelected(); m.SetWidth(Math.Round(v)); }, true));
+            }
             Sliders(a);
             if (ToolInfo.HasShadow(a.Tool))
             {

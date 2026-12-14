@@ -1179,6 +1179,8 @@ namespace CapturaDeL
             Original = Image;
             Scale = Math.Max(1, scale);
             LoadLast();
+            // Cada captura nueva empieza con el Rectángulo; después se cambia a la herramienta que se quiera.
+            Tool = Tool.Rect;
         }
 
         public void Notify() => Changed?.Invoke();

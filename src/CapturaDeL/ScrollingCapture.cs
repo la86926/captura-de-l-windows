@@ -27,6 +27,14 @@ namespace CapturaDeL
         DateTime startedAt;
         Window bar, frame;
         TextBlock pxLabel;
+        // Vista previa en vivo al costado del área.
+        Window previewWin;
+        System.Windows.Controls.Image previewImg;
+        ScrollViewer previewScroll;
+        DateTime lastPreview = DateTime.MinValue;
+        int lastPreviewHeight = -1;
+        /// <summary>Algunas apps (Excel) no se mueven con el desplazamiento fino: entonces se baja de a una muesca de la rueda.</summary>
+        bool useNotches;
         CheckBox autoSwitch;
         readonly List<Window> hidden = new List<Window>();
         int wheelCarry;
@@ -76,9 +84,12 @@ namespace CapturaDeL
             Active = true;
             auto = false;
             startedAt = DateTime.Now;
+            useNotches = false;
+            lastPreview = DateTime.MinValue; lastPreviewHeight = -1;
             HideOurWindows();
             ShowFrame();
             ShowBar();
+            ShowPreview();
             timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             timer.Tick += (o, e) => Tick();
             timer.Start();
@@ -192,39 +203,97 @@ namespace CapturaDeL
             bar = w;
         }
 
+        const double PreviewWidth = 190;
+
+        /// <summary>Vista previa en vivo al costado del área (a la derecha; si no hay sitio, a la izquierda).
+        /// No sale en la captura: las ventanas de Captura de L quedan fuera.</summary>
+        void ShowPreview()
+        {
+            var w = Win.Floating();
+            w.SizeToContent = SizeToContent.Manual;
+            previewImg = new System.Windows.Controls.Image { Width = PreviewWidth, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Top };
+            RenderOptions.SetBitmapScalingMode(previewImg, BitmapScalingMode.HighQuality);
+            previewScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = previewImg };
+            w.Content = new Border
+            {
+                Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(6), Margin = new Thickness(8),
+                BorderBrush = Theme.Brush(0x000000, 26), BorderThickness = new Thickness(1), Effect = UI.Shadow(14, 0.2, 3), Child = previewScroll,
+            };
+            w.SourceInitialized += (o, e) => { Win.NoActivate(w); Win.Exclude(w); };
+            double sc = screen.Scale;
+            int pw = (int)((PreviewWidth + 12 + 16 + 4) * sc);
+            var wa = screen.WorkArea;
+            int gap = (int)(8 * sc);
+            int top = Math.Max(wa.Top + gap, rect.Top), bottom = Math.Min(wa.Bottom - gap, rect.Bottom);
+            int x;
+            if (rect.Right + gap + pw <= wa.Right)
+            {
+                x = rect.Right + gap;
+                // La barra está arriba a la derecha del área: la vista previa va debajo de ella.
+                if (bar != null)
+                {
+                    Native.GetWindowRect(Win.Handle(bar), out var br);
+                    if (br.Left < x + pw && br.Right > x) top = Math.Max(top, br.Bottom + gap / 2);
+                }
+            }
+            else if (rect.Left - gap - pw >= wa.Left) x = rect.Left - gap - pw;
+            else { x = wa.Right - pw - gap; top = Math.Max(top, rect.Top + (int)(70 * sc)); }
+            int minH = (int)(160 * sc);
+            if (bottom - top < minH) bottom = Math.Min(wa.Bottom - gap, top + minH);
+            w.Width = pw / sc; w.Height = Math.Max(minH, bottom - top) / sc;
+            w.Show();
+            Win.Move(w, x, top);
+            previewWin = w;
+        }
+
         void Tick()
         {
             if (!Active || busy) return;
             busy = true;
             var st = stitcher;
             var r = rect;
+            bool wantPreview = (DateTime.Now - lastPreview).TotalSeconds > 0.25;
+            int lastH = lastPreviewHeight;
+            int pvW = (int)(PreviewWidth * (screen?.Scale ?? 1));
             Task.Run(() =>
             {
                 try
                 {
                     var img = ScreenCapture.Capture(r, false);
-                    if (img == null) return (h: -1, still: 0, misses: 0);
+                    if (img == null) return (h: -1, still: 0, misses: 0, pv: (byte[])null, pw: 0, ph: 0, up: false);
                     var px = Imaging.Pixels(img);
                     int h = st.Add(px, img.PixelWidth, img.PixelHeight);
-                    return (h, still: st.Still, misses: st.Misses);
+                    byte[] pv = null; int pw = 0, ph = 0; bool up = false;
+                    if (wantPreview && h != lastH) pv = st.ComposePreview(pvW, out pw, out ph, out up);
+                    return (h, still: st.Still, misses: st.Misses, pv, pw, ph, up);
                 }
-                catch { return (h: -1, still: 0, misses: 0); }
+                catch { return (h: -1, still: 0, misses: 0, pv: (byte[])null, pw: 0, ph: 0, up: false); }
             }).ContinueWith(t =>
             {
                 Application.Current.Dispatcher.Invoke(() =>
                 {
                     busy = false;
                     if (!Active || st != stitcher) return;
-                    var (h, still, misses) = t.Result;
+                    var (h, still, misses, pv, pw, ph, up) = t.Result;
                     if (h >= 0)
                     {
                         pxLabel.Text = $"{h} px";
                         pxLabel.Foreground = misses >= 3 ? Theme.Brush(0xFF3B30) : Theme.TextSoft;
                     }
+                    if (pv != null && previewImg != null)
+                    {
+                        previewImg.Source = Imaging.FromPixels(pv, pw, ph);
+                        lastPreview = DateTime.Now; lastPreviewHeight = h;
+                        previewScroll.UpdateLayout();
+                        if (up) previewScroll.ScrollToTop(); else previewScroll.ScrollToBottom();
+                    }
                     // Llegó al final de la página: el automático baja (puntero dentro) pero ya nada se mueve.
                     // Solo cuenta lo que pasa mientras baja de verdad (antes de entrar al área no termina nada).
                     if (auto && AutoCanRun()) stillWhileAuto = still > 0 ? stillWhileAuto + 1 : 0;
                     else stillWhileAuto = 0;
+                    // Si el desplazamiento fino no mueve nada (Excel y otras apps que van de fila en fila),
+                    // antes de dar la página por terminada se prueba con muescas enteras de la rueda.
+                    if (stillWhileAuto >= 4 && !useNotches) { useNotches = true; stillWhileAuto = 0; wheelCarry = 0; }
                     if (stillWhileAuto >= 8) Finish();
                 });
             });
@@ -251,6 +320,15 @@ namespace CapturaDeL
         void AutoScroll()
         {
             if (!Active || !auto || !AutoCanRun()) { wheelCarry = 0; return; }
+            if (useNotches)
+            {
+                // Una muesca (120) cada ~0.6 s: lento, para que cada fotograma se pueda unir.
+                wheelCarry += 33;
+                if (wheelCarry < 600) return;
+                wheelCarry = 0;
+                Native.Wheel(autoDir > 0 ? -120 : 120);
+                return;
+            }
             wheelCarry += AutoWheelPerSecond * 33 / 1000;
             if (wheelCarry < 6) return;
             int step = wheelCarry;
@@ -290,7 +368,8 @@ namespace CapturaDeL
             HotkeyManager.Shared.UnregisterTemporary();
             try { bar?.Close(); } catch { }
             try { frame?.Close(); } catch { }
-            bar = null; frame = null;
+            try { previewWin?.Close(); } catch { }
+            bar = null; frame = null; previewWin = null; previewImg = null; previewScroll = null;
             RestoreOurWindows();
         }
 

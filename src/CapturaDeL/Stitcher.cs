@@ -87,6 +87,14 @@ namespace CapturaDeL
 
             int M = Region;
             if (M <= 24) return Height;
+            // Filas que se repiten mucho (las líneas de una tabla u hoja de cálculo, como en Excel) valen poco al comparar:
+            // casi todas coinciden con cualquier desplazamiento y confundirían el cálculo.
+            var freq = new Dictionary<uint, int>();
+            for (int r = lo; r < hi; r++) if (prevSig[r] != 0) { freq.TryGetValue(prevSig[r], out int c); freq[prevSig[r]] = c + 1; }
+            int common = Math.Max(3, M / 40);
+            var weight = new double[H];
+            for (int r = 0; r < H; r++) weight[r] = 1;
+            for (int r = lo; r < hi; r++) if (prevSig[r] != 0 && freq[prevSig[r]] > common) weight[r] = 0.15;
             // Desplazamiento: nuevo[r] == anterior[r + dy]  (dy > 0: bajaste; dy < 0: subiste).
             int bestDy = 0; double bestScore = -1;
             int limit = M - 16;
@@ -95,7 +103,7 @@ namespace CapturaDeL
                 for (int k = 0; k < (d == 0 ? 1 : 2); k++)
                 {
                     int dy = k == 0 ? d : -d;
-                    int match = 0, total = 0;
+                    double match = 0, wtotal = 0; int total = 0;
                     for (int r = lo; r < hi; r += 2)
                     {
                         int q = r + dy;
@@ -104,12 +112,13 @@ namespace CapturaDeL
                         if (a != 0 || b != 0)
                         {
                             total++;
-                            if (a == b) match++;
+                            wtotal += weight[q];
+                            if (a == b) match += weight[q];
                         }
                     }
-                    if (total >= 10)
+                    if (total >= 10 && wtotal > 0)
                     {
-                        double score = (double)match / total;
+                        double score = match / wtotal;
                         if (score > bestScore + 0.0001) { bestScore = score; bestDy = dy; }
                     }
                 }
@@ -187,6 +196,50 @@ namespace CapturaDeL
             return o;
         }
 
+        /// <summary>Vista previa achicada (BGRA) de cómo va quedando la imagen, de `targetWidth` píxeles de ancho.
+        /// Se arma fila por fila desde los trozos, sin armar la imagen grande.</summary>
+        public byte[] ComposePreview(int targetWidth, out int width, out int height, out bool upward)
+        {
+            width = 0; height = 0; upward = contentTop < 0;
+            if (first == null) return null;
+            int B = Bottom, foot = H - hi, span = B - contentTop;
+            int fullH = lo + span + foot;
+            var (x0, x1) = KeptColumns();
+            int srcW = x1 - x0;
+            if (srcW <= 0 || fullH <= 0) return null;
+            double k = Math.Min(1.0, (double)targetWidth / srcW);
+            width = Math.Max(1, (int)(srcW * k));
+            height = Math.Max(1, (int)(fullH * k));
+            var o = new byte[width * height * 4];
+            int stride = W * 4;
+            var cols = new int[width];
+            for (int x = 0; x < width; x++) cols[x] = Math.Min(W - 1, x0 + (int)(x / k)) * 4;
+            for (int y = 0; y < height; y++)
+            {
+                int sy = Math.Min(fullH - 1, (int)(y / k));
+                byte[] src = null; int off = 0;
+                if (sy < lo) { src = first; off = sy * stride; }
+                else if (sy >= lo + span)
+                {
+                    int fy = sy - lo - span;
+                    if (footer != null && footerRows == foot) { src = footer; off = fy * stride; } else { src = first; off = (hi + fy) * stride; }
+                }
+                else
+                {
+                    int cy = sy - lo + contentTop;      // fila dentro del contenido
+                    for (int i = slices.Count - 1; i >= 0; i--)
+                    {
+                        var (sy0, rows, count) = slices[i];
+                        if (cy >= sy0 && cy < sy0 + count) { src = rows; off = (cy - sy0) * stride; break; }
+                    }
+                }
+                if (src == null) continue;
+                int dst = y * width * 4;
+                for (int x = 0; x < width; x++) Buffer.BlockCopy(src, off + cols[x], o, dst + x * 4, 4);
+            }
+            return o;
+        }
+
         byte[] ComposeFull(out int width, out int height)
         {
             width = W; height = 0;
@@ -232,16 +285,34 @@ namespace CapturaDeL
                 }
             }
             int bestLo = -1, bestHi = -1, gapMax = Math.Max(3, cols / 40);
+            var spans = new List<(int lo, int hi)>();
             int c0 = 0;
             while (c0 < cols)
             {
                 if (!changed[c0]) { c0++; continue; }
                 int c1 = c0, gap = 0, last = c0;
                 while (c1 < cols && gap <= gapMax) { if (changed[c1]) { last = c1; gap = 0; } else gap++; c1++; }
+                spans.Add((c0, last + 1));
                 if (last + 1 - c0 > bestHi - bestLo) { bestLo = c0; bestHi = last + 1; }
                 c0 = last + 1;
             }
-            if (bestLo < 0 || bestHi - bestLo < Math.Max(8, cols / 16) || bestHi - bestLo >= cols * 0.95) return (-1, -1);
+            if (bestLo < 0) return (-1, -1);
+            // En una hoja de cálculo (Excel) las celdas vacías no cambian al bajar de fila en fila: los tramos que sí
+            // cambian (números de fila, texto) quedan separados por huecos. Huecos de menos de 1/5 del ancho se unen.
+            bool grew = true;
+            while (grew)
+            {
+                grew = false;
+                foreach (var sp in spans)
+                {
+                    if (sp.hi <= bestLo && bestLo - sp.hi < cols / 5) { bestLo = sp.lo; grew = true; }
+                    else if (sp.lo >= bestHi && sp.lo - bestHi < cols / 5) { bestHi = sp.hi; grew = true; }
+                }
+            }
+            // Una franja quieta muy ancha en un borde es contenido vacío (no una barra lateral): se queda.
+            if (bestLo >= cols * 0.35) bestLo = 0;
+            if (cols - bestHi >= cols * 0.35) bestHi = cols;
+            if (bestHi - bestLo < Math.Max(8, cols / 16) || bestHi - bestLo >= cols * 0.95) return (-1, -1);
             return (bestLo, bestHi);
         }
 

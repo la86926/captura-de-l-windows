@@ -280,6 +280,49 @@ namespace CapturaDeL
                 return $"{w}×{h} exacto (baja, sube y retrocede al final)";
             });
 
+            T("unidor_hoja_de_calculo", () =>
+            {
+                // Como Excel: filas de 20 px con líneas de cuadrícula, casi todas las celdas vacías (filas iguales entre sí),
+                // número de fila a la izquierda y poco texto. Se baja de fila en fila (saltos de 20, 40, 60 px).
+                int W = 120, PH = 3000, H = 400, RH = 20;
+                var rnd = new Random(3);
+                var page = new byte[W * PH];
+                for (int y = 0; y < PH; y++)
+                {
+                    int row = y / RH, yy = y % RH;
+                    bool text = row % 4 == 1;
+                    for (int x = 0; x < W; x++)
+                    {
+                        byte v = 250;
+                        if (yy == 0) v = 180;                                     // línea horizontal de la cuadrícula
+                        else if (x % 24 == 0) v = 180;                            // líneas verticales
+                        else if (x < 14 && yy >= 6 && yy <= 13) v = (byte)(((row * 37 + x * 11 + yy * 5) % 9) * 25);   // número de fila
+                        else if (text && x > 30 && x < 70 && yy >= 6 && yy <= 13) v = (byte)rnd.Next(120);
+                        page[y * W + x] = v;
+                    }
+                }
+                byte[] Frame(int off)
+                {
+                    var f = new byte[W * 4 * H];
+                    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                        {
+                            byte v = page[(off + y) * W + x];
+                            int k = (y * W + x) * 4; f[k] = v; f[k + 1] = v; f[k + 2] = v; f[k + 3] = 255;
+                        }
+                    return f;
+                }
+                var offs = new[] { 0, 0, 60, 120, 140, 200, 260, 320, 340, 400, 460, 520, 580, 600, 660 };
+                var (px, w, h) = ScrollingCapture.StitchFrames(offs.Select(o => (Frame(o), W, H)));
+                Check(h == 660 + H, $"alto final {h} (esperado {660 + H})");
+                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[(y * w + x) * 4] != page[y * W + x]) throw new Exception($"fila {y} distinta");
+                // Vista previa en vivo: achicada y con la misma proporción.
+                var st = new Stitcher();
+                foreach (var o in offs) st.Add(Frame(o), W, H);
+                var pv = st.ComposePreview(60, out int pw, out int ph, out bool up);
+                Check(pv != null && pw == 60 && Math.Abs(ph - h / 2) <= 1 && !up, $"vista previa {pw}×{ph}");
+                return $"{w}×{h} exacto; vista previa {pw}×{ph}";
+            });
+
             T("unidor_pantalla_completa", () =>
             {
                 // Toda la pantalla: una barra lateral fija (con dibujos) a la izquierda y la página que baja a la derecha.
