@@ -1179,6 +1179,7 @@ namespace CapturaDeL
             Original = Image;
             Scale = Math.Max(1, scale);
             LoadLast();
+            lastUsedColor = Color;
             // Cada captura nueva empieza con el Rectángulo; después se cambia a la herramienta que se quiera.
             Tool = Tool.Rect;
         }
@@ -1242,7 +1243,7 @@ namespace CapturaDeL
         {
             var a = new Annotation
             {
-                Tool = t, Start = p, End = p, Color = Color, Width = WidthPt * Scale,
+                Tool = t, Start = p, End = p, Color = RememberColor(t), Width = WidthPt * Scale,
                 FontSize = FontSizePt * Scale, TextStyle = TextStyle, ArrowStyle = ArrowStyle, BlurMode = BlurMode,
                 Intensity = t == Tool.Spotlight ? SpotIntensity : BlurIntensity,
                 SpotShape = t == Tool.Magnifier ? MagnifierShape : SpotShape,
@@ -1423,7 +1424,10 @@ namespace CapturaDeL
             NotifyOptions();
         }
 
-        public void SetColor(Color c) { Color = c; ApplyToSelected(a => { if (ToolInfo.UsesColor(a.Tool)) a.Color = c; }); }
+        public void SetColor(Color c) { Color = c; lastUsedColor = c; ApplyToSelected(a => { if (ToolInfo.UsesColor(a.Tool)) a.Color = c; }); }
+        /// <summary>El último color que de verdad se usó (al elegirlo o al dibujar con él). Es el que trae la próxima captura;
+        /// al hacer clic en un elemento ya dibujado (que muestra su color en la barra) no cambia.</summary>
+        Color? lastUsedColor;
         /// <summary>Sombra de los elegidos y de los nuevos. Desde la ventanita de la barra no se rearma la barra (se cerraría al arrastrar).</summary>
         public void SetShadow(double k, bool refreshBar = false)
         {
@@ -2254,6 +2258,12 @@ namespace CapturaDeL
             catch { }
         }
 
+        Color RememberColor(Tool t)
+        {
+            if (ToolInfo.UsesColor(t)) lastUsedColor = Color;
+            return Color;
+        }
+
         public void SaveLast()
         {
             var o = new Dictionary<string, object>
@@ -2267,6 +2277,7 @@ namespace CapturaDeL
             var json = JsonSerializer.Serialize(o);
             var d = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
             foreach (var kv in StyleSettings()) d[kv.Key] = kv.Value;
+            if (lastUsedColor.HasValue) d["color"] = JsonSerializer.SerializeToElement(Theme.ToHex(lastUsedColor.Value));
             Settings.Current.EditorLast = d;
             Settings.Save();
         }

@@ -350,6 +350,25 @@ namespace CapturaDeL
                 return $"{w}×{h} exacto con una barra fija al lado";
             });
 
+            T("editor_color_recordado", () =>
+            {
+                // Rectángulo fucsia, luego flecha verde; al final se hace clic en el rectángulo (la barra muestra fucsia).
+                // La próxima captura debe traer el verde: el último color que de verdad se usó.
+                var fucsia = Theme.Hex(0xFF2D9A); var verde = Theme.Hex(0x22C55E);
+                var m = new EditorModel(sample, 1);
+                Check(m.Tool == Tool.Rect, "cada captura empieza con el Rectángulo");
+                m.SetColor(fucsia);
+                var r1 = m.NewAnnotation(Tool.Rect, new Point(10, 10)); r1.End = new Point(80, 60); m.Annotations.Add(r1);
+                m.SetColor(verde);
+                var a1 = m.NewAnnotation(Tool.Arrow, new Point(100, 10)); a1.End = new Point(160, 70); m.Annotations.Add(a1);
+                m.Select(r1.Id);
+                Check(m.Color == fucsia, "al elegir el rectángulo la barra muestra su color");
+                m.SaveLast();
+                var m2 = new EditorModel(sample, 1);
+                Check(m2.Color == verde, $"la siguiente captura trae el verde (trajo {Theme.ToHex(m2.Color)})");
+                return "verde recordado";
+            });
+
             T("editor_exportar", () =>
             {
                 var m = new EditorModel(sample, 1);
